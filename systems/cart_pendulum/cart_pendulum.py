@@ -11,6 +11,8 @@ import mujoco
 import numpy as np
 
 MODEL_PATH = Path(__file__).with_name("model.xml")
+MAX_FORCE = 10.0  # N, the limit of the motor in model.xml
+PERIOD = 0.004  # s between control steps: 250 times a second
 
 
 @dataclass(frozen=True)

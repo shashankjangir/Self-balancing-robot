@@ -7,9 +7,10 @@ export type Drive = Control & {axis: [number, number, number]; negative: string;
 export type Reading = {
   id: string; label: string; min: number; max: number; decimals: number; unit: string; geom: string;
 };
+export type Controller = {id: string; name: string; gains: Control[]};
 export type Scene = {
   view: {centre: [number, number, number]; width: number};
-  drive: Drive; start: Control[]; params: Control[]; readings: Reading[]; speeds: number[];
+  drive: Drive; controllers: Controller[]; start: Control[]; params: Control[]; readings: Reading[]; speeds: number[];
 };
 export type Geom = {
   name: string; shape: string; size: [number, number, number];

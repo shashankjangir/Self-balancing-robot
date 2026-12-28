@@ -84,6 +84,49 @@ def test_survives_the_most_extreme_settings(session):
         assert abs(session.frame()["readings"]["position"]) < 1.2
 
 
+def run(session, seconds):
+    session.handle({"type": "run", "running": True})
+    for _ in range(round(seconds / 0.05)):
+        session.advance(0.05)
+    return session.frame()["readings"]
+
+
+def test_pid_balances_and_recovers_from_a_push(session):
+    session.handle({"type": "controller", "id": "pid"})
+    session.handle({"type": "start", "id": "angle", "value": 10})
+    assert abs(run(session, 4)["angle"]) < 1
+    session.handle({"type": "drive", "value": 5})
+    assert abs(run(session, 0.3)["angle"]) > 1
+    session.handle({"type": "drive", "value": 0})
+    after = run(session, 10)
+    assert abs(after["angle"]) < 1 and abs(after["position"]) < 0.05
+
+
+def test_dashboard_pid_matches_the_lesson(session):
+    from pid import Pid
+    from trials import simulate
+
+    session.handle({"type": "controller", "id": "pid"})
+    session.handle({"type": "start", "id": "angle", "value": 10})
+    run(session, 1)
+    step = round(session.system.data.time / 0.001)
+    _, states, _ = simulate(Pid(), 10, 1.1)
+    np.testing.assert_allclose(session.system.data.qpos, states[step, :2], atol=1e-9)
+
+
+def test_gains_and_switching_off_take_effect(session):
+    with pytest.raises(ValueError):  # no controller is on, so there is no such gain
+        session.handle({"type": "gain", "id": "angle_p", "value": 1})
+    with pytest.raises(ValueError):
+        session.handle({"type": "controller", "id": "nope"})
+    session.handle({"type": "controller", "id": "pid"})
+    for gain in ("angle_p", "angle_d"):
+        session.handle({"type": "gain", "id": gain, "value": 0})
+    assert abs(run(session, 2)["angle"]) > 30
+    session.handle({"type": "controller", "id": None})
+    assert session.frame()["readings"]["force"] == 0
+
+
 async def next_message(ws, kind):
     while True:
         message = json.loads(await asyncio.wait_for(ws.recv(), 5))

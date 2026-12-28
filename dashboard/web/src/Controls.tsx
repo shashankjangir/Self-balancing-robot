@@ -1,6 +1,7 @@
 import {Button} from '@astryxdesign/core/Button';
 import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
+import {SegmentedControl, SegmentedControlItem} from '@astryxdesign/core/SegmentedControl';
 import {Slider} from '@astryxdesign/core/Slider';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
@@ -159,7 +160,7 @@ function DrivePanel({sim, scene, isDisabled}: {sim: Simulation; scene: Scene; is
 }
 
 function Group({title, note, sim, kind, controls, isDisabled}: {
-  title: string; note: string; sim: Simulation; kind: 'start' | 'param';
+  title: string; note: string; sim: Simulation; kind: 'start' | 'param' | 'gain';
   controls: Control[]; isDisabled: boolean;
 }) {
   const [values, setValues] = useState(() => defaults(controls));
@@ -195,9 +196,49 @@ function Group({title, note, sim, kind, controls, isDisabled}: {
   );
 }
 
+const BY_HAND = 'by-hand';
+
+/** Who drives: the user alone, or a controller with the user pushing against it. */
+function ControllerPanel({sim, scene, isDisabled}: {sim: Simulation; scene: Scene; isDisabled: boolean}) {
+  const [chosen, setChosen] = useState(BY_HAND);
+  const controller = scene.controllers.find(c => c.id === chosen);
+  return (
+    <VStack gap={3}>
+      <Heading level={2}>Control</Heading>
+      <SegmentedControl
+        label="Who controls the system"
+        layout="fill"
+        value={chosen}
+        isDisabled={isDisabled}
+        onChange={id => {
+          setChosen(id);
+          sim.send({type: 'controller', id: id === BY_HAND ? null : id});
+        }}>
+        <SegmentedControlItem value={BY_HAND} label="By hand" />
+        {scene.controllers.map(c => <SegmentedControlItem key={c.id} value={c.id} label={c.name} />)}
+      </SegmentedControl>
+      <Text type="supporting">
+        {controller
+          ? `${controller.name} drives the cart. Your pushes disturb it.`
+          : 'Only your pushes act on the system.'}
+      </Text>
+      {controller && (
+        <Group
+          key={controller.id} title={`${controller.name} gains`} kind="gain"
+          note="These change the controller straight away."
+          sim={sim} controls={controller.gains} isDisabled={isDisabled}
+        />
+      )}
+    </VStack>
+  );
+}
+
 export function Controls({sim, scene, isDisabled}: {sim: Simulation; scene: Scene; isDisabled: boolean}) {
   return (
     <VStack gap={8}>
+      {scene.controllers.length > 0 && (
+        <ControllerPanel sim={sim} scene={scene} isDisabled={isDisabled} />
+      )}
       <DrivePanel sim={sim} scene={scene} isDisabled={isDisabled} />
       <Group
         title="Start pose" note="Changing this resets the run." kind="start"

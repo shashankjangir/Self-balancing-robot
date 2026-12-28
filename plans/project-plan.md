@@ -1,6 +1,6 @@
 # Balancing systems: project plan
 
-Written 28 December 2026. Status: phase 0 and cart pendulum lesson 1 are done; see the [README](../README.md) for progress.
+Written 28 December 2026. Status: phase 0 and cart pendulum lessons 1 and 2 are done; see the [README](../README.md) for progress.
 
 ## Goal
 
@@ -83,6 +83,12 @@ These are starting targets. Each set is reviewed once the system's model and mot
 | Double pendulum | Recover from 3° on both links within 5 s; stay upright for 30 s; swing up and settle within 15 s |
 | Ballbot | Recover from a 5° tilt within 3 s; hold position within ±0.10 m for 30 s |
 
+**Cart pendulum, reviewed and frozen on 28 December 2026, before any controller was tested.** The numbers are unchanged; this says exactly how they are measured. The controller runs 250 times a second and may push with at most ±10 N.
+
+- *Recovery:* starting still with a 10° lean, the pole is within ±1° of upright from 3 s onwards.
+- *Hold:* starting still with a 1° lean, the cart never leaves ±0.05 m during 30 s.
+- *Swing-up:* starting still and hanging down, the pole is within ±1° of upright from 10 s onwards.
+
 Every test uses fixed actuator limits and saved random seeds, so results can be repeated.
 
 ## Tools
@@ -141,7 +147,7 @@ Buying parts and powering motors are always your decision and your action.
 ## Working rules
 
 - **Teaching:** each lesson explains the idea from the basics, then builds it. No quizzes or exercises.
-- **Git:** one branch per lesson, committed locally when the lesson is finished. Pushing and merging are yours to do.
+- **Git:** work goes straight into `main`, shared by both contributors. Pull before starting, and push when a piece of work is finished and its tests pass.
 - **Public repository:** no personal details or secrets are committed.
 - **Honest results:** simulated and measured results are never mixed, and targets are not changed after seeing the results.
 

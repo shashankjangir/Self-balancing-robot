@@ -4,10 +4,11 @@ Learning control theory by simulating five balancing systems in MuJoCo, then bui
 
 ## Progress
 
-- **Cart pendulum (Lesson 1):** MuJoCo model built and verified against the hand-derived equations of motion. No controller yet, so the pole falls. [Lesson notes](notes/cart-pendulum-1-model.md)
-- **Dashboard:** Interactive browser UI to run, step, and push the cart pendulum by hand with a live 3D view and traces. The other four systems are placeholders until built.
+- **Cart pendulum (Lesson 1):** MuJoCo model built and verified against the hand-derived equations of motion. With no controller, the pole falls. [Lesson notes](notes/cart-pendulum-1-model.md)
+- **Cart pendulum (Lesson 2):** PID balances the pole and holds the cart in place, meeting both of its simulated targets. [Lesson notes](notes/cart-pendulum-2-pid.md)
+- **Dashboard:** Interactive browser UI to run, step, and push the cart pendulum, by hand or with PID balancing it, with a live 3D view and traces. The other four systems are placeholders until built.
 
-![Simulated pole falling with no controller](systems/cart_pendulum/results/lesson1_fall.gif)
+![Simulated PID controller catching a 10 degree lean](systems/cart_pendulum/results/lesson2_pid.gif)
 
 ## Project Structure
 

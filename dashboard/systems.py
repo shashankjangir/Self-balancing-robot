@@ -13,6 +13,7 @@ import numpy as np
 
 sys.path.append(str(Path(__file__).parents[1] / "systems" / "cart_pendulum"))
 import cart_pendulum  # noqa: E402
+import pid  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,15 @@ class Reading:
     geom: str = ""
 
 
+@dataclass(frozen=True)
+class Controller:
+    """An automatic controller the user can switch on, and its settings."""
+
+    id: str
+    name: str
+    gains: list[Control]
+
+
 class CartPendulum:
     view = {"centre": (0, 0, 0), "width": 2.4}
     drive = Drive(
@@ -84,6 +94,21 @@ class CartPendulum:
         Reading("force", "Force on the cart", -10, 10, 1, "N"),
     ]
 
+    controllers = [
+        Controller(
+            "pid",
+            "PID",
+            [
+                Control("angle_p", "Angle P", 0, 100, 1, pid.Gains.angle_p, "N/rad"),
+                Control("angle_d", "Angle D", 0, 15, 0.5, pid.Gains.angle_d, "N·s/rad"),
+                Control("position_p", "Position P", 0, 0.5, 0.01, pid.Gains.position_p, "rad/m"),
+                Control("position_i", "Position I", 0, 0.3, 0.01, pid.Gains.position_i, "rad/m·s"),
+                Control("position_d", "Position D", 0, 0.6, 0.01, pid.Gains.position_d, "rad·s/m"),
+            ],
+        )
+    ]
+    control_period = cart_pendulum.PERIOD
+
     def __init__(self):
         self.values = cart_pendulum.DEFAULTS
         self.model = cart_pendulum.load_model()
@@ -96,6 +121,17 @@ class CartPendulum:
     def set_param(self, name: str, value: float) -> None:
         self.values = replace(self.values, **{name: value})
         cart_pendulum.apply_params(self.model, self.values)
+
+    def make_controller(self, name: str):
+        return {"pid": pid.Pid}[name]()
+
+    def set_gain(self, controller, name: str, value: float) -> None:
+        controller.gains = replace(controller.gains, **{name: value})
+
+    def control(self, controller) -> float:
+        """The controller's push. It aims for the nearest upright, however often the pole spun."""
+        x, theta = self.data.qpos
+        return controller.force(x, (theta + np.pi) % (2 * np.pi) - np.pi)
 
     def set_state(self, start: dict[str, float]) -> None:
         self.data.qpos[:] = start["position"], np.radians(start["angle"])
@@ -126,7 +162,10 @@ class Session:
         self.start = {c.id: c.default for c in self.system.start}
         self.running = False
         self.speed = 1.0
-        self.drive = 0.0
+        self.drive = 0.0  # the user's push
+        self.controller = None  # None means the user drives alone
+        self.gains: list[Control] = []
+        self._auto = 0.0  # the controller's push, held until its next step
         self._owed = 0.0  # simulated seconds not yet stepped
         self.reset()
 
@@ -135,10 +174,17 @@ class Session:
         self._owed = 0.0
         mujoco.mj_resetData(self.system.model, self.system.data)
         self.system.set_state(self.start)
+        self._auto = 0.0
+        if self.controller:
+            self.controller.reset()
         self._refresh()
 
+    def _apply_push(self) -> None:
+        limits = self.system.drive
+        self.system.data.ctrl[0] = np.clip(self.drive + self._auto, limits.min, limits.max)
+
     def _refresh(self) -> None:
-        self.system.data.ctrl[0] = self.drive
+        self._apply_push()
         mujoco.mj_forward(self.system.model, self.system.data)
 
     def advance(self, wall_seconds: float) -> None:
@@ -153,8 +199,12 @@ class Session:
 
     def _step(self, steps: int) -> None:
         model, data = self.system.model, self.system.data
-        data.ctrl[0] = self.drive
+        every = round(self.system.control_period / model.opt.timestep)
+        self._apply_push()
         for _ in range(steps):
+            if self.controller and round(data.time / model.opt.timestep) % every == 0:
+                self._auto = self.system.control(self.controller)
+                self._apply_push()
             mujoco.mj_step(model, data)
         if not (np.isfinite(data.qpos).all() and np.isfinite(data.qvel).all()):
             self.reset()
@@ -176,6 +226,16 @@ class Session:
             case {"type": "drive", "value": value}:
                 self.drive = self._checked(self.system.drive, value)
                 self._refresh()
+            case {"type": "controller", "id": None}:
+                self.controller, self.gains, self._auto = None, [], 0.0
+                self._refresh()
+            case {"type": "controller", "id": name}:
+                chosen = self._find(self.system.controllers, name)
+                self.controller = self.system.make_controller(chosen.id)
+                self.gains, self._auto = chosen.gains, 0.0
+            case {"type": "gain", "id": name, "value": value}:
+                gain = self._find(self.gains, name)
+                self.system.set_gain(self.controller, name, self._checked(gain, value))
             case {"type": "start", "id": name, "value": value}:
                 self.start[name] = self._checked(self._find(self.system.start, name), value)
                 self.reset()
@@ -187,7 +247,7 @@ class Session:
                 raise ValueError("Unknown message.")
 
     @staticmethod
-    def _find(controls: list[Control], name) -> Control:
+    def _find(controls, name):
         for control in controls:
             if control.id == name:
                 return control
@@ -207,6 +267,7 @@ class Session:
             "view": system.view,
             "drive": asdict(system.drive),
             "start": [asdict(c) for c in system.start],
+            "controllers": [asdict(c) for c in system.controllers],
             "params": [asdict(c) for c in system.params],
             "readings": [asdict(r) for r in system.readings],
             "speeds": self.SPEEDS,
