@@ -90,3 +90,22 @@ def test_changed_parameters_still_match_the_equations():
         np.testing.assert_allclose(
             data.qacc, cp.derivatives(state, force, params)[2:], rtol=1e-8, atol=1e-8
         )
+
+
+def test_transfer_functions_in_the_notes():
+    """Theta/F = -4.55 / (s^2 - 31.2) and X/F = 1.82 (s^2 - 24.5) / (s^2 (s^2 - 31.2))."""
+    free = cp.Params(cart_damping=0, hinge_damping=0)
+    eps = 1e-6
+
+    def slope(state, force):
+        step = cp.derivatives(state * eps, force * eps, free)
+        return (step - cp.derivatives(-state * eps, -force * eps, free)) / (2 * eps)
+
+    a = np.array([slope(unit, 0) for unit in np.eye(4)]).T
+    b = slope(np.zeros(4), 1)
+    for s in (1 + 2j, 3j, 10.0):
+        x, theta, _, _ = np.linalg.solve(s * np.eye(4) - a, b)
+        np.testing.assert_allclose(theta, -4.545 / (s**2 - 31.21), rtol=2e-3)
+        np.testing.assert_allclose(
+            x, 1.818 * (s**2 - 24.53) / (s**2 * (s**2 - 31.21)), rtol=2e-3
+        )

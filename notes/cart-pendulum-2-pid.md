@@ -16,6 +16,17 @@ In lesson 1 the pole fell because nothing reacted to it. Now something does.
 
 Each term has a **gain**, a number that sets how strongly it reacts. Choosing gains is called **tuning**.
 
+The standard PID **block diagram** looks like this:
+
+![Textbook PID block diagram](../systems/cart_pendulum/results/diagram_pid.svg)
+
+How to read it:
+
+- A **box** multiplies the signal passing through it. $K_d\,s$ means "gain times rate of change", and $K_i/s$ means "gain times the total so far".
+- A **circle** ($\Sigma$) is a summing junction: it adds or subtracts its inputs, using the signs beside them.
+- A **dot** is one signal going to two places.
+- The line running back underneath is the **feedback**. It turns open loop into **closed loop**.
+
 ## Building it up
 
 Each column starts with the same 10° lean and adds one more piece.
@@ -38,7 +49,16 @@ $$F = K_p\,\theta + K_d\,\dot\theta$$
 
 D pushes against the motion, so the swing dies out and the pole is upright in under a second.
 
-But look at the cart. It rolls along at a steady speed, hits the end of the rail at about 2.9 s, and the pole falls. **The controller did its job perfectly: nobody told it to care where the cart is.** A controller only controls what you measure and give it an error for.
+![Block diagram of the angle loop](../systems/cart_pendulum/results/diagram_angle_loop.svg)
+
+Two differences from the textbook version:
+
+- **The signs at the first circle are swapped.** Pushing right tips the pole left, so the error has to be measured minus wanted for the push to go the right way.
+- **D acts on the measured angle, not on the error.** The behaviour is the same here, but a sudden change in the wanted angle would otherwise cause a sharp kick in the force.
+
+The box with the bent line is a **limit** (saturation): the motor can never push harder than 10 N.
+
+But look at the cart. The dashed line shows the problem: $x$ is never fed back. The cart rolls along at a steady speed, hits the end of the rail at about 2.9 s, and the pole falls. **The controller did its job perfectly: nobody told it to care where the cart is.** A controller only controls what you measure and give it an error for.
 
 ### 3. Adding a position loop: both behave
 
@@ -46,9 +66,7 @@ One force has to control two things. The trick is to notice how you would move a
 
 That gives two loops, one inside the other, called **cascade control**:
 
-```text
-cart position -> [position loop] -> wanted lean -> [angle loop] -> force
-```
+![Block diagram of the full cascade controller](../systems/cart_pendulum/results/diagram_cascade.svg)
 
 - The slow outer loop asks for a small lean that will bring the cart home.
 - The fast inner loop makes the pole follow that lean, instead of always aiming for 0°.
@@ -63,7 +81,7 @@ In a perfect simulation the controller above does not need I. So here is a stead
 
 ![A steady push with and without the I term](../systems/cart_pendulum/results/lesson2_side_push.png)
 
-Without I, the cart settles 0.17 m off centre and stays there. The controller needs some error in order to push at all, so it stops where its push exactly cancels the 1 N. With I, the error keeps adding up until the cart is back at the centre.
+This is the "side push" arrow in the cascade diagram, which engineers call a **disturbance**. Without I, the cart settles 0.17 m off centre and stays there. The controller needs some error in order to push at all, so it stops where its push exactly cancels the 1 N. With I, the error keeps adding up until the cart is back at the centre.
 
 I has a danger called **windup**. If the motor is already at its limit, the error keeps adding up without any effect, and that stored amount later causes a big overshoot. [pid.py](../systems/cart_pendulum/pid.py) stops adding while a limit is hit.
 
@@ -105,4 +123,4 @@ Start the dashboard, choose **PID** under Control, and press Play.
 .venv\Scripts\python systems\cart_pendulum\lesson2_pid.py
 ```
 
-This writes the table, plots and video in `systems/cart_pendulum/results/`.
+This writes the table, plots and video in `systems/cart_pendulum/results/`. The block diagrams are drawn by `block_diagrams.py`, in the same folder as the lesson script.

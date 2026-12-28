@@ -42,6 +42,10 @@ The first 10° takes more than half of that time, and the rest goes quickly. A c
 
 Notice that the cart moves left as the pole falls right. Nothing outside pushes the pair sideways (apart from a little friction), so when the pole's mass goes one way the cart goes the other.
 
+As a **block diagram**, a force goes in, and an angle and a position come out. Nothing comes back, so this is called **open loop**:
+
+![Open-loop block diagram: force into the cart and pole, angle and position out](../systems/cart_pendulum/results/diagram_open_loop.svg)
+
 ## What feedback means
 
 The pole always falls because nothing reacts to it. **Feedback** means measuring what the system is doing and using that to choose the action, over and over:
@@ -77,6 +81,18 @@ What to notice:
 - $ml\sin\theta\,\dot\theta^2$ is the swinging pole dragging the cart.
 
 [cart_pendulum.py](../systems/cart_pendulum/cart_pendulum.py) solves these two equations for the accelerations.
+
+### Transfer functions
+
+Control engineers often write a system as a **transfer function**: output divided by input, using the Laplace variable $s$. Multiplying by $s$ means "rate of change of", and dividing by $s$ means "added up over time".
+
+Keeping the lean small ($\sin\theta \approx \theta$, $\cos\theta \approx 1$) and ignoring friction, the two equations become:
+
+$$\frac{\Theta(s)}{F(s)} = \frac{-4.55}{s^2 - 31.2} \qquad\qquad \frac{X(s)}{F(s)} = \frac{1.82\,(s^2 - 24.5)}{s^2\,(s^2 - 31.2)}$$
+
+- The bottom is zero at $s = \pm 5.6$. These are **poles**. The positive one is the instability: it gives the growth of about $e^{5.6t}$ (5.54 once friction is included).
+- The minus sign says that pushing the cart right tips the pole left.
+- The top of the second one is zero at $s = \pm 4.95$. A positive **zero** means the cart has to go the wrong way first, which shows up in lesson 2.
 
 ## Can we trust the simulation?
 

@@ -55,3 +55,18 @@ def test_reset_forgets_the_last_run():
     pid.force(0.5, -0.2)
     pid.reset()
     assert pid.force(0.1, 0.05) == pytest.approx(first)
+
+
+def test_follows_the_cascade_block_diagram():
+    """The force worked out block by block, from results/diagram_cascade.svg."""
+    pid, g, dt = Pid(), Gains(), cp.PERIOD
+    x, theta = 0.02 * np.sin(np.arange(200) * 0.03), 0.03 * np.cos(np.arange(200) * 0.05)
+    summed = 0.0
+    for k in range(200):
+        error = 0 - x[k]
+        x_rate = (x[k] - x[k - 1]) / dt if k else 0
+        theta_rate = (theta[k] - theta[k - 1]) / dt if k else 0
+        lean = g.position_p * error + g.position_i * summed - g.position_d * x_rate
+        force = g.angle_p * (theta[k] - lean) + g.angle_d * theta_rate
+        assert pid.force(x[k], theta[k]) == pytest.approx(force)
+        summed += error * dt
