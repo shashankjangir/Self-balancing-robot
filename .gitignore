@@ -1,0 +1,24 @@
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+
+# MuJoCo log
+MUJOCO_LOG.TXT
+
+# Dashboard
+node_modules/
+dashboard/web/dist/
+*.log
+
+# Local tooling / editors / OS
+.claude/
+.impeccable/
+.hallmark/
+PRODUCT.md
+AGENTS.md
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

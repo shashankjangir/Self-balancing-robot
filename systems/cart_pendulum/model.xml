@@ -1,0 +1,44 @@
+<mujoco model="cart_pendulum">
+  <!-- Units: metres, kilograms, seconds, radians. Pole angle 0 is upright;
+       positive angle leans towards +x. -->
+  <compiler angle="radian"/>
+  <option timestep="0.001" integrator="RK4" gravity="0 0 -9.81"/>
+
+  <visual>
+    <global offwidth="960" offheight="540"/>
+    <headlight ambient="0.35 0.35 0.35" diffuse="0.5 0.5 0.5"/>
+  </visual>
+  <asset>
+    <texture name="sky" type="skybox" builtin="flat" rgb1="0.95 0.95 0.94" rgb2="0.95 0.95 0.94" width="32" height="192"/>
+  </asset>
+
+  <!-- Nothing collides: the rail limits are joint limits. -->
+  <default>
+    <geom contype="0" conaffinity="0"/>
+  </default>
+
+  <worldbody>
+    <light castshadow="false" pos="0 -2 3" dir="0 0.5 -1"/>
+    <camera name="side" pos="0 -2.6 0" xyaxes="1 0 0 0 0 1" fovy="35"/>
+    <geom name="rail" type="capsule" fromto="-1.1 0 0 1.1 0 0" size="0.01" rgba="0.55 0.55 0.53 1"/>
+    <geom name="centre_mark" type="box" pos="0 0 -0.07" size="0.004 0.004 0.03" rgba="0.55 0.55 0.53 1"/>
+
+    <body name="cart">
+      <joint name="slide" type="slide" axis="1 0 0" range="-1 1" limited="true" damping="0.1"/>
+      <inertial pos="0 0 0" mass="0.5" diaginertia="0.001 0.001 0.001"/>
+      <geom name="cart" type="box" size="0.09 0.04 0.035" rgba="0.122 0.435 0.816 1"/>
+
+      <body name="pole" pos="0 -0.055 0">
+        <joint name="hinge" type="hinge" axis="0 1 0" damping="0.001"/>
+        <!-- Uniform rod: 0.2 kg, 0.6 m long, I = m L^2 / 12 = 0.006 about its centre. -->
+        <inertial pos="0 0 0.3" mass="0.2" diaginertia="0.006 0.006 0.00001"/>
+        <geom name="pole" type="capsule" fromto="0 0 0 0 0 0.6" size="0.011" rgba="0.851 0.329 0.118 1"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <!-- Horizontal force on the cart, in newtons. -->
+    <motor name="cart_force" joint="slide" gear="1" ctrllimited="true" ctrlrange="-10 10"/>
+  </actuator>
+</mujoco>

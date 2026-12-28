@@ -1,0 +1,177 @@
+/* Hallmark · v2.0.0 · shape: app screen · genre: modern-minimal · theme: light lab bench (by request, on Astryx neutral) · signature: each trace wears the colour of the part it measures */
+/* Hallmark · pre-emit critique: P4 H5 E4 S5 R5 V4 · weakest: P, a control bench is a familiar form; the shared part colours carry the argument */
+/* Hallmark · waive 26b · every button, tab and slider is an Astryx component · Astryx styles their active and disabled states, so this file has no control of its own */
+:root {
+  --part-drive: #00806a;
+  --trace-grid: #d9e1e8;
+  --trace-ink: #4a5b6b;
+  --view-paper: #f7f9fb;
+}
+
+/* Astryx draws the focus ring on its own controls; this covers anything else. */
+@layer reset {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+html,
+body {
+  overflow-x: clip;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-control) transparent;
+}
+
+::selection {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* The workspace: view and plots on the left, controls on the right. */
+.workspace {
+  display: grid;
+  grid-template: 'stage controls' minmax(20rem, 1fr) 'traces controls' auto / minmax(0, 1fr) 21rem;
+  gap: var(--spacing-3);
+  height: 100%;
+  max-width: 100rem;
+  margin-inline: auto;
+  padding: var(--spacing-3);
+}
+
+.stage,
+.traces,
+.controls {
+  background: var(--color-background-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+}
+
+.stage {
+  grid-area: stage;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.traces {
+  grid-area: traces;
+  display: grid;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3) var(--spacing-4);
+}
+
+.controls {
+  grid-area: controls;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--spacing-4);
+}
+
+.view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--view-paper);
+}
+
+.view canvas {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+}
+
+.view canvas:active {
+  cursor: grabbing;
+}
+
+.view-reset {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: var(--spacing-3);
+  inset-inline-end: var(--spacing-3);
+}
+
+.view-failed {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: var(--spacing-4);
+}
+
+.run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3) var(--spacing-4);
+  border-block-start: 1px solid var(--color-border);
+}
+
+.clock {
+  margin-inline-start: auto;
+}
+
+.trace-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.trace-head > :last-child {
+  margin-inline-start: auto;
+}
+
+/* A short piece of the plotted line: the key between trace and part. */
+.swatch {
+  width: 1rem;
+  height: 3px;
+  border-radius: var(--radius-full);
+}
+
+.trace-plot {
+  display: block;
+  width: 100%;
+  height: 3.75rem;
+  touch-action: pan-y;
+}
+
+.trace-plot.has-axis {
+  height: 4.75rem;
+}
+
+.empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: var(--spacing-4);
+}
+
+/* Keep every slider track the same length, whatever its value reads. */
+.controls .astryx-slider > span:last-child {
+  min-width: 6.5rem;
+  text-align: end;
+}
+
+@media (max-width: 60rem) {
+  .workspace {
+    grid-template: 'stage' 26rem 'controls' auto 'traces' auto / minmax(0, 1fr);
+    height: auto;
+  }
+
+  .controls {
+    overflow: visible;
+  }
+}
