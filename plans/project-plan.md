@@ -1,6 +1,6 @@
 # Balancing systems: project plan
 
-Written 28 December 2026. Status: phase 0 and cart pendulum lessons 1 and 2 are done; see the [README](../README.md) for progress.
+Written 28 December 2026. Status: phases 0 to 5 are built in simulation, except that no learned policy has been trained yet; see the [README](../README.md) for progress.
 
 ## Goal
 
@@ -89,14 +89,21 @@ These are starting targets. Each set is reviewed once the system's model and mot
 - *Hold:* starting still with a 1° lean, the cart never leaves ±0.05 m during 30 s.
 - *Swing-up:* starting still and hanging down, the pole is within ±1° of upright from 10 s onwards.
 
+**The other systems, 29 December 2026.** The target numbers above are unchanged. This says how they are measured:
+
+- *Two-wheel robot:* starting still with a 5° lean, with sensor noise and bias. Each motor gets at most 7.4 V. The original targets give no starting lean, so the 5° was chosen while building the tests.
+- *Ball-and-plate:* the ball starts still 100 mm from the middle and is within ±10 mm from 3 s onwards. The circle has a 60 mm radius and takes 6 s. The plate tilts at most 12°.
+- *Double pendulum:* recovery starts still at 3° on both rods, once leaning the same way and once opposite ways, and both rods are within ±1° from 5 s onwards. Upright starts at 0.5° and never passes ±1° in 30 s. Swing-up is within ±1° from 15 s onwards. The force is at most ±20 N.
+- *Ballbot:* recovery starts at 5° in eight directions, and the total lean is within ±1° from 3 s onwards. Hold starts at 1°. The torque is at most ±3 N·m for each direction.
+
 Every test uses fixed actuator limits and saved random seeds, so results can be repeated.
 
 ## Tools
 
-- **Python 3.12** in a `.venv` inside this project and ignored by git, with MuJoCo, NumPy, SciPy, Matplotlib and pytest.
+- **Python 3.12** in a `.venv` inside this project and ignored by git, with MuJoCo, NumPy, SciPy, Matplotlib and pytest. MPC uses the OSQP solver.
 - **C++** for the two-wheel robot's controller, written without ESP32-specific code so that the simulation and the robot run the same source.
 - **ESP-IDF** for the firmware, installed only in phase 6.
-- **Not yet approved:** MPC may need a solver package, and reinforcement learning will need a training library such as PyTorch. These will be proposed when their first lesson arrives.
+- **Reinforcement learning** is written in NumPy, so it needs no training library.
 
 ## Folder layout
 

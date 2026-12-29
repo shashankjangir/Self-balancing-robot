@@ -1,164 +1,164 @@
 import {Button} from '@astryxdesign/core/Button';
+import {ButtonGroup} from '@astryxdesign/core/ButtonGroup';
 import {Text} from '@astryxdesign/core/Text';
-import {useEffect, useRef, useState} from 'react';
-import * as THREE from 'three';
-import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import type {Geom, Scene, Simulation} from './simulation';
+import {ToggleButton} from '@astryxdesign/core/ToggleButton';
+import {lazy, Suspense, useCallback, useEffect, useRef, useState} from 'react';
+import {look} from './look';
+import {movesInOnePlane, type Scene, type Simulation, type System} from './simulation';
+import type {View} from './view3d';
 
-/** Longest force arrow, in metres. */
-const ARROW = 0.6;
+const VIEWS = ['Front', 'Side', 'Top', 'Reset'];
+const ZOOM = 1.25; // one press of a zoom button
+const EDGE = 4; // px around the names in the view of the whole lab
 
-function shapeOf({shape, size: [a, b, c]}: Geom): THREE.BufferGeometry {
-  // MuJoCo gives half sizes, and its capsules and cylinders point along z, not y.
-  switch (shape) {
-    case 'box': return new THREE.BoxGeometry(2 * a, 2 * b, 2 * c);
-    case 'sphere': return new THREE.SphereGeometry(a, 32, 20);
-    case 'ellipsoid': return new THREE.SphereGeometry(1, 32, 20).scale(a, b, c);
-    case 'capsule': return new THREE.CapsuleGeometry(a, 2 * b, 8, 24).rotateX(Math.PI / 2);
-    case 'cylinder': return new THREE.CylinderGeometry(a, a, 2 * b, 40).rotateX(Math.PI / 2);
-    case 'plane': return new THREE.PlaneGeometry(2 * (a || 5), 2 * (b || 5));
-    default: throw new Error(`Cannot draw a ${shape}`);
+// Three.js is most of the code of this page. It loads beside the rest instead of holding it up.
+const drawing = import('./view3d');
+drawing.catch(() => {}); // told to the user below
+const LookPanel = lazy(() => import('./LookPanel'));
+
+/** Put the names over their systems, inside the view and clear of each other. */
+function placeTags(tags: Map<string, HTMLElement>, places: Map<string, [number, number]>, width: number) {
+  const list = [...tags].flatMap(([id, tag]) => {
+    const at = places.get(id);
+    const {offsetWidth = 0, offsetHeight = 0} = (tag.firstElementChild as HTMLElement | null) ?? {};
+    return at ? [{tag, x: at[0], y: at[1], half: offsetWidth / 2, tall: offsetHeight}] : [];
+  });
+  const done: typeof list = [];
+  // The nearest system keeps its place; names further back move up until they are free.
+  for (const one of list.sort((a, b) => b.y - a.y)) {
+    one.x = Math.min(width - one.half - EDGE, Math.max(one.half + EDGE, one.x));
+    for (const other of [...done].sort((a, b) => b.y - a.y)) {
+      const isClear = Math.abs(one.x - other.x) > one.half + other.half + EDGE
+        || Math.abs(one.y - other.y) > other.tall + EDGE;
+      if (!isClear) one.y = other.y - other.tall - EDGE - 1;
+    }
+    done.push(one);
   }
+  for (const {tag, x, y} of list) tag.style.translate = `${x.toFixed(1)}px ${y.toFixed(1)}px`;
 }
 
-/** The moving system in 3D. Drag to orbit, scroll to zoom. */
-export function SceneView({sim, scene}: {sim: Simulation; scene: Scene}) {
+/** The lab in 3D, with all systems in it. Drag a part of the chosen one to push it, drag the background to
+ *  look around. It stays when another system is chosen: the camera goes there. */
+export function SceneView({sim, scene, systems, onChoose}: {
+  sim: Simulation; scene: Scene; systems: System[]; onChoose: (system: string) => void;
+}) {
   const host = useRef<HTMLDivElement>(null);
-  const resetView = useRef(() => {});
-  const [failed, setFailed] = useState(false);
+  const view = useRef<View | null>(null);
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [isPlain, setPlain] = useState(look.plain);
+  const [isApart, setApart] = useState(false);
+  const [hasPanel, setPanel] = useState(false);
+  const [isLab, setLab] = useState(false);
+  const tags = useRef(new Map<string, HTMLElement>());
+  const chosen = useRef(scene.id);
+  const all = useRef(systems); // the lab is built once
+  const choose = useRef(onChoose);
+  useEffect(() => {
+    choose.current = onChoose;
+  });
+  const showLook = useCallback(() => view.current?.showLook(), []);
 
   useEffect(() => {
-    const element = host.current!;
-    const style = getComputedStyle(element);
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
-    } catch {
-      setFailed(true);
-      return;
-    }
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    renderer.domElement.setAttribute('role', 'img');
-    renderer.domElement.setAttribute('aria-label', '3D view of the simulation');
-    element.append(renderer.domElement);
-
-    const world = new THREE.Scene();
-    world.add(new THREE.HemisphereLight(0xffffff, 0xdfe6ec, 2.6));
-    const lamp = new THREE.DirectionalLight(0xffffff, 1.2);
-    lamp.position.set(-1, -3, 4);
-    world.add(lamp);
-
-    const drive = new THREE.Group();
-    const paint = new THREE.MeshBasicMaterial({
-      color: style.getPropertyValue('--part-drive').trim(), depthTest: false, transparent: true,
-    });
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 1, 16).translate(0, 0.5, 0), paint);
-    const head = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.07, 24).translate(0, 0.035, 0), paint);
-    drive.add(shaft, head);
-    drive.renderOrder = shaft.renderOrder = head.renderOrder = 1;
-    world.add(drive);
-
-    const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 50);
-    camera.up.set(0, 0, 1);
-    const orbit = new OrbitControls(camera, renderer.domElement);
-    orbit.minDistance = 0.5;
-    orbit.maxDistance = 12;
-    let moved = false;
-    let shownHeight = 0;
-
-    const draw = () => renderer.render(world, camera);
-    const fit = () => {
-      const [x, y, z] = scene.view.centre;
-      const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-      const distance = Math.max(sim.frame?.height ?? 0, scene.view.width / camera.aspect) / 2 / half;
-      const from = new THREE.Vector3(0, -1, 0.12).normalize().multiplyScalar(distance * 1.04);
-      camera.position.set(x, y, z).add(from);
-      orbit.target.set(x, y, z);
-      orbit.update();
-    };
-    resetView.current = () => {
-      moved = false;
-      fit();
-      draw();
-    };
-    orbit.addEventListener('start', () => (moved = true));
-    orbit.addEventListener('change', draw);
-
-    const sizer = new ResizeObserver(() => {
-      const {clientWidth: width, clientHeight: height} = element;
-      if (!width || !height) return;
-      renderer.setSize(width, height);
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
-      if (!moved) fit();
-      draw();
-    });
-    sizer.observe(element);
-
-    const parts: {mesh: THREE.Mesh; key: string}[] = [];
-    const axis = new THREE.Vector3(...scene.drive.axis);
-    const up = new THREE.Vector3(0, 1, 0);
-    const show = () => {
-      const frame = sim.frame;
-      if (!frame) return;
-      frame.geoms.forEach((geom, i) => {
-        const key = geom.shape + geom.size;
-        let part = parts[i];
-        if (!part) {
-          const [r, g, b, a] = geom.rgba;
-          const material = new THREE.MeshStandardMaterial({roughness: 0.6, opacity: a, transparent: a < 1});
-          material.color.setRGB(r, g, b, THREE.SRGBColorSpace);
-          part = parts[i] = {mesh: new THREE.Mesh(shapeOf(geom), material), key};
-          world.add(part.mesh);
-        } else if (part.key !== key) {
-          part.mesh.geometry.dispose();
-          part.mesh.geometry = shapeOf(geom);
-          part.key = key;
-        }
-        part.mesh.position.set(...geom.pos);
-        const [w, x, y, z] = geom.quat;
-        part.mesh.quaternion.set(x, y, z, w);
+    let isGone = false;
+    drawing.then(({createView}) => {
+      if (isGone) return;
+      view.current = createView(host.current!, sim, all.current, chosen.current, look, {
+        apart: setApart, lab: setLab, choose: id => (id === chosen.current ? view.current?.go(id) : choose.current(id)),
+        // Moved with every picture, so React is not asked.
+        tags: places => places && placeTags(tags.current, places, host.current!.clientWidth),
       });
-      if (frame.height !== shownHeight) {
-        shownHeight = frame.height;
-        if (!moved) fit();
-      }
-      const push = frame.readings[scene.drive.id] ?? 0;
-      const length = (Math.abs(push) / scene.drive.max) * ARROW;
-      drive.visible = length > 0.002;
-      drive.position.set(...frame.anchor);
-      drive.quaternion.setFromUnitVectors(up, axis.clone().multiplyScalar(Math.sign(push) || 1));
-      shaft.scale.y = Math.max(length, 0.001);
-      head.position.y = length;
-      draw();
-    };
-    show();
-    const unsubscribe = sim.onFrame(show);
-
+      setState('ready');
+    }).catch(error => {
+      console.error(error);
+      if (!isGone) setState('failed');
+    });
     return () => {
-      unsubscribe();
-      sizer.disconnect();
-      orbit.dispose();
-      for (const mesh of [shaft, head, ...parts.map(p => p.mesh)]) {
-        mesh.geometry.dispose();
-        (mesh.material as THREE.Material).dispose();
-      }
-      renderer.dispose();
-      renderer.domElement.remove();
+      isGone = true;
+      view.current?.close();
+      view.current = null;
     };
-  }, [sim, scene]);
+  }, [sim]);
 
+  useEffect(() => {
+    chosen.current = scene.id;
+    view.current?.go(scene.id);
+  }, [scene.id]);
+
+  if (state === 'failed') {
+    return (
+      <div className="view view-failed">
+        <Text>This browser could not start 3D graphics (WebGL). The plots and controls still work.</Text>
+      </div>
+    );
+  }
   return (
-    <div className="view" ref={host}>
-      {failed ? (
-        <div className="view-failed">
-          <Text>This browser could not start 3D graphics (WebGL). The plots and controls still work.</Text>
+    <>
+      <div className="view" data-state={state} ref={host}>
+        <div className="view-tools">
+          <ButtonGroup label="Point of view" size="sm">
+            {VIEWS.map(name => (
+              <Button
+                key={name} label={name} aria-label={name === 'Reset' ? 'Reset view' : `${name} view`}
+                onClick={() => view.current?.look(name)}
+              />
+            ))}
+          </ButtonGroup>
+          <div>
+            <ToggleButton
+              size="sm" label="Whole lab" isPressed={isLab}
+              onPressedChange={next => (next ? view.current?.showLab() : view.current?.go(scene.id))}
+            />
+          </div>
+          <ButtonGroup label="Zoom" size="sm">
+            <Button label="−" aria-label="Zoom out" onClick={() => view.current?.zoom(ZOOM)} />
+            <Button label="+" aria-label="Zoom in" onClick={() => view.current?.zoom(1 / ZOOM)} />
+          </ButtonGroup>
+          <div>
+            <ToggleButton
+              size="sm" label="Take apart" isPressed={isApart}
+              onPressedChange={next => view.current?.takeApart(next)}
+            />
+          </div>
+          <div>
+            <ToggleButton
+              size="sm"
+              label="Plain view"
+              isPressed={isPlain}
+              onPressedChange={next => {
+                look.plain = next;
+                setPlain(next);
+                showLook();
+              }}
+            />
+          </div>
+          <div>
+            <ToggleButton size="sm" label="Look" isPressed={hasPanel} onPressedChange={setPanel} />
+          </div>
         </div>
-      ) : (
-        <div className="view-reset">
-          <Button size="sm" label="Reset view" onClick={() => resetView.current()} />
+        <div className="tags" hidden={!isLab}>
+          {systems.map(({id, name}) => (
+            <div
+              key={id} className="tag"
+              ref={element => {
+                if (element) tags.current.set(id, element);
+                else tags.current.delete(id);
+              }}>
+              <Button size="sm" label={name} onClick={() => (id === scene.id ? view.current?.go(id) : onChoose(id))} />
+            </div>
+          ))}
         </div>
-      )}
-    </div>
+        {hasPanel ? <Suspense><LookPanel look={look} onChange={showLook} /></Suspense> : null}
+      </div>
+      <div className="view-hint">
+        <Text type="supporting">
+          {isLab ? 'Click a system to go to it.' : isApart ? 'Paused while apart. Press Play to put it together.' : (
+            <>
+              Drag a part to push it. Pause first to place it. Drag the background to look around.
+              {!movesInOnePlane(scene) && <span className="needs-keys"> Hold Shift to drag it level.</span>}
+            </>
+          )}
+        </Text>
+      </div>
+    </>
   );
 }

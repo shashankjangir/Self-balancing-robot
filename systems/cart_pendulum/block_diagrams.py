@@ -1,89 +1,12 @@
 """Draws the block diagrams in the lesson notes. Writes SVG files to results/."""
 
+import sys
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.patches import Circle, FancyBboxPatch, Rectangle
+sys.path.append(str(Path(__file__).parents[2] / "common"))
+from diagram import CART, FORCE, INK, MUTED, POLE, RADIUS, Diagram  # noqa: E402
 
 RESULTS = Path(__file__).with_name("results")
-INK, MUTED, FILL = "#191919", "#5c5c5c", "#f3f6f9"
-POLE, CART, FORCE = "#d9541e", "#1f6fd0", "#00806a"  # signals, as in the plots and dashboard
-RADIUS = 0.2  # of a summing junction
-
-
-class Diagram:
-    """A drawing surface measured in inches, with y pointing up."""
-
-    def __init__(self, width, height):
-        self.fig = plt.figure(figsize=(width, height), facecolor="white")
-        self.ax = self.fig.add_axes((0, 0, 1, 1))
-        self.ax.set_xlim(0, width)
-        self.ax.set_ylim(0, height)
-        self.ax.axis("off")
-
-    def text(self, x, y, text, colour=INK, size=11, ha="center", va="center"):
-        self.ax.text(x, y, text, color=colour, fontsize=size, ha=ha, va=va, zorder=5)
-
-    def block(self, x, y, text, width=0.9, height=0.6, size=12):
-        """A box centred on (x, y)."""
-        corner = (x - width / 2, y - height / 2)
-        self.ax.add_patch(
-            Rectangle(corner, width, height, facecolor=FILL, edgecolor=INK, lw=1.3, zorder=3)
-        )
-        self.text(x, y, text, size=size)
-
-    def limit(self, x, y, text):
-        """A saturation block: the output follows the input, up to a limit."""
-        self.block(x, y, "", 0.8, 0.6)
-        self.ax.plot([x - 0.3, x - 0.12, x + 0.12, x + 0.3], [y - 0.17, y - 0.17, y + 0.17, y + 0.17],
-                     color=INK, lw=1.5, zorder=4)  # fmt: skip
-        self.text(x, y - 0.47, text, MUTED, 9.5)
-
-    def add(self, x, y, **signs):
-        """A summing junction. Signs sit beside the arrows: left, above or below."""
-        self.ax.add_patch(Circle((x, y), RADIUS, facecolor="white", edgecolor=INK, lw=1.3, zorder=3))
-        self.text(x, y, r"$\Sigma$", size=11)
-        spots = {"left": (-0.33, 0.15), "above": (0.15, 0.34), "below": (0.15, -0.34)}
-        for side, sign in signs.items():
-            dx, dy = spots[side]
-            self.text(x + dx, y + dy, {"+": "+", "-": "−"}[sign], size=12)
-
-    def wire(self, *points, colour=INK, arrow=True, dashed=False):
-        """A signal through the given points, with an arrow at the end."""
-        xs, ys = zip(*points)
-        self.ax.plot(xs, ys, color=colour, lw=1.6, ls="--" if dashed else "-", zorder=2,
-                     solid_joinstyle="round")  # fmt: skip
-        if arrow:
-            (x0, y0), (x1, y1) = points[-2:]
-            length = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
-            before = (x1 - 0.05 * (x1 - x0) / length, y1 - 0.05 * (y1 - y0) / length)
-            self.ax.annotate(
-                "", points[-1], before,
-                arrowprops={"arrowstyle": "-|>", "color": colour, "lw": 1.6, "shrinkA": 0,
-                            "shrinkB": 0, "mutation_scale": 13}, zorder=2,
-            )  # fmt: skip
-
-    def tap(self, x, y, colour=INK):
-        """A dot where one signal goes to two places."""
-        self.ax.add_patch(Circle((x, y), 0.05, color=colour, zorder=4))
-
-    def group(self, x0, y0, x1, y1, title):
-        self.ax.add_patch(
-            FancyBboxPatch((x0, y0), x1 - x0, y1 - y0, boxstyle="round,pad=0,rounding_size=0.12",
-                           facecolor="none", edgecolor="#9aa7b4", lw=1.2, ls=(0, (5, 4)), zorder=1)
-        )  # fmt: skip
-        self.text(x0 + 0.12, y1 - 0.18, title, MUTED, 10, ha="left")
-
-    def save(self, name):
-        self.fig.savefig(RESULTS / f"{name}.svg", metadata={"Date": None})
-        self.fig.savefig(RESULTS / f"{name}.png", dpi=110) if PREVIEW else None
-        plt.close(self.fig)
-
-
-PREVIEW = False
 
 
 def open_loop():
@@ -95,7 +18,7 @@ def open_loop():
     d.text(4.85, 1.27, r"angle $\theta$", POLE)
     d.wire((4.2, 0.55), (5.4, 0.55), colour=CART)
     d.text(4.85, 0.32, r"position $x$", CART)
-    d.save("diagram_open_loop")
+    d.save(RESULTS / "diagram_open_loop.svg")
 
 
 def textbook_pid():
@@ -122,7 +45,7 @@ def textbook_pid():
     d.text(8.5, y + 0.22, r"measured $y$")
     d.tap(8.3, y)
     d.wire((8.3, y), (8.3, 0.4), (1.5, 0.4), (1.5, y - RADIUS))
-    d.save("diagram_pid")
+    d.save(RESULTS / "diagram_pid.svg")
 
 
 def angle_loop():
@@ -150,7 +73,7 @@ def angle_loop():
     d.wire((4.6, 0.4), (4.6, 0.65), colour=POLE)
     d.block(4.6, 0.95, r"$K_d\,s$")
     d.wire((4.6, 1.25), (4.6, y - RADIUS), colour=FORCE)
-    d.save("diagram_angle_loop")
+    d.save(RESULTS / "diagram_angle_loop.svg")
 
 
 def cascade():
@@ -206,15 +129,184 @@ def cascade():
     d.wire((4.4, 1.8), (4.4, y - RADIUS), colour=POLE)
     d.group(1.3, 0.75, 5.95, 4.3, "Position loop: outer, slow")
     d.group(6.85, 0.95, 10.65, 4.3, "Angle loop: inner, fast")
-    d.save("diagram_cascade")
+    d.save(RESULTS / "diagram_cascade.svg")
+
+
+def lqr():
+    d = Diagram(11.6, 3.5)
+    y = 2.35
+    d.text(0.68, y + 0.24, "wanted state = 0", size=10)
+    d.wire((0.2, y), (1.6, y))
+    d.add(1.8, y, left="+", below="-")
+    d.wire((2.0, y), (3.0, y))
+    d.text(2.5, y + 0.22, "error")
+    d.block(3.9, y, r"$K$   (4 gains)", 1.8, 0.7)
+    d.wire((4.8, y), (5.5, y), colour=FORCE)
+    d.limit(5.9, y, "±10 N")
+    d.wire((6.3, y), (6.95, y), colour=FORCE)
+    d.text(6.62, y + 0.22, r"$F$", FORCE)
+    d.add(7.15, y, left="+", above="+")
+    d.wire((7.15, 3.1), (7.15, y + RADIUS), colour=MUTED)
+    d.text(7.15, 3.25, "side push", MUTED, 10)
+    d.wire((7.35, y), (8.0, y), colour=FORCE)
+    d.block(8.9, y, "Cart and pole", 1.8, 1.0)
+    d.wire((9.8, y + 0.25), (11.3, y + 0.25), colour=CART)
+    d.text(11.1, y + 0.47, r"$x$", CART)
+    d.wire((9.8, y - 0.2), (11.3, y - 0.2), colour=POLE)
+    d.text(11.1, y - 0.42, r"$\theta$", POLE)
+    d.tap(10.5, y + 0.25, CART)
+    d.wire((10.5, y + 0.25), (10.5, 0.85), (8.6, 0.85), colour=CART)
+    d.tap(10.15, y - 0.2, POLE)
+    d.wire((10.15, y - 0.2), (10.15, 1.15), (8.6, 1.15), colour=POLE)
+    d.block(7.4, 1.0, "Add the speeds\n(rate of change)", 2.4, 0.8, size=11)
+    d.wire((6.2, 1.0), (1.8, 1.0), (1.8, y - RADIUS))
+    d.text(4.0, 0.75, r"state $= [\,x,\ \theta,\ \dot x,\ \dot\theta\,]$")
+    d.save(RESULTS / "diagram_lqr.svg")
+
+
+def lqr_kalman():
+    d = Diagram(11.6, 3.7)
+    y = 2.6
+    d.block(1.6, y, r"$-K$", 1.0, 0.7)
+    d.text(1.6, y + 0.52, "LQR", MUTED, 10)
+    d.wire((2.1, y), (2.8, y), colour=FORCE)
+    d.limit(3.2, y, "±10 N")
+    d.wire((3.6, y), (5.6, y), colour=FORCE)
+    d.text(4.9, y + 0.22, r"force $F$", FORCE)
+    d.block(6.5, y, "Cart and pole", 1.8, 1.0)
+    d.wire((7.4, y), (8.9, y), colour=POLE)
+    d.text(8.15, y + 0.22, r"true $x,\ \theta$", POLE)
+    d.add(9.1, y, left="+", above="+")
+    d.wire((9.1, 3.35), (9.1, y + RADIUS), colour=MUTED)
+    d.text(9.1, 3.5, "sensor noise", MUTED, 10)
+    d.wire((9.3, y), (10.6, y), (10.6, 0.8), (7.8, 0.8), colour=POLE)
+    d.text(9.3, 0.57, r"measured $x,\ \theta$", POLE)
+    d.block(6.5, 0.95, "Kalman filter", 2.6, 0.9)
+    d.tap(4.3, y, FORCE)
+    d.wire((4.3, y), (4.3, 1.15), (5.2, 1.15), colour=FORCE)
+    d.wire((5.2, 0.75), (0.5, 0.75), (0.5, y), (1.1, y))
+    d.text(2.7, 0.5, r"estimated state $\hat x,\ \hat\theta,\ \hat{\dot x},\ \hat{\dot\theta}$")
+    d.save(RESULTS / "diagram_lqr_kalman.svg")
+
+
+def kalman_filter():
+    d = Diagram(12.2, 3.9)
+    y = 1.9
+    d.text(0.6, y + 0.22, "force", FORCE)
+    d.wire((0.2, y), (1.3, y), colour=FORCE)
+    d.block(1.75, y, r"$B$")
+    d.wire((2.2, y), (3.0, y))
+    d.add(3.2, y, left="+", below="+")
+    d.wire((3.4, y), (6.9, y))
+    d.text(4.45, y + 0.22, "prediction")
+    d.add(7.1, y, left="+", above="+")
+    d.wire((7.3, y), (11.9, y))
+    d.text(10.9, y + 0.22, "estimate")
+    # The estimate goes round again for the next step.
+    d.tap(9.6, y)
+    d.wire((9.6, y), (9.6, 0.7), (8.2, 0.7))
+    d.block(7.4, 0.7, "One step later", 1.6)
+    d.wire((6.6, 0.7), (5.2, 0.7))
+    d.block(4.75, 0.7, r"$A$")
+    d.wire((4.3, 0.7), (3.2, 0.7), (3.2, y - RADIUS))
+    # What the sensors say, compared with what was expected.
+    top = 3.0
+    d.tap(5.5, y)
+    d.wire((5.5, y), (5.5, top - RADIUS), colour=POLE)
+    d.add(5.5, top, left="+", below="-")
+    d.text(1.6, top + 0.22, r"measured $x,\ \theta$", POLE)
+    d.wire((0.7, top), (5.3, top), colour=POLE)
+    d.wire((5.7, top), (6.6, top), colour=POLE)
+    d.text(6.13, top + 0.22, "surprise", POLE, 10)
+    d.block(7.1, top, "Kalman\ngain", 1.0, 0.7, size=10)
+    d.wire((7.1, top - 0.35), (7.1, y + RADIUS))
+    d.text(7.7, 2.4, "correction", INK, 10, ha="left")
+    d.group(2.6, 0.2, 10.1, 3.65, "")
+    d.save(RESULTS / "diagram_kalman_filter.svg")
+
+
+def swing_up():
+    d = Diagram(12.6, 3.9)
+    y = 2.1
+    d.block(1.1, y + 0.45, "Saved plan", 1.6, 1.9)
+    d.wire((1.9, 3.1), (6.3, 3.1), (6.3, y + RADIUS), colour=FORCE)
+    d.text(4.1, 3.32, r"planned force $F^*(t)$", FORCE)
+    d.wire((1.9, y), (3.3, y))
+    d.text(2.6, y + 0.38, "planned\nstate", INK, 10)
+    d.add(3.5, y, left="+", below="-")
+    d.wire((3.7, y), (4.4, y))
+    d.text(4.02, y + 0.2, "error", INK, 10)
+    d.block(4.95, y, r"$K(t)$", 1.1, 0.7)
+    d.wire((5.5, y), (6.1, y), colour=FORCE)
+    d.add(6.3, y, left="+", above="+")
+    d.wire((6.5, y), (7.2, y), colour=FORCE)
+    d.limit(7.6, y, "±10 N")
+    d.wire((8.0, y), (9.0, y), colour=FORCE)
+    d.text(8.5, y + 0.22, r"force $F$", FORCE)
+    d.block(9.9, y, "Cart and pole", 1.8, 1.0)
+    d.wire((10.8, y), (12.4, y), colour=POLE)
+    d.text(11.75, y + 0.22, r"$x,\ \theta$", POLE)
+    d.tap(11.4, y, POLE)
+    d.wire((11.4, y), (11.4, 0.6), (9.2, 0.6), colour=POLE)
+    d.block(8.0, 0.6, "Add the speeds\n(rate of change)", 2.4, 0.8, size=11)
+    d.wire((6.8, 0.6), (3.5, 0.6), (3.5, y - RADIUS))
+    d.text(5.1, 0.82, "state")
+    d.save(RESULTS / "diagram_swing_up.svg")
+
+
+def mpc():
+    d = Diagram(12.6, 3.9)
+    y = 1.95
+    d.block(2.9, y, "Find the cheapest\nplan for the\nnext 0.5 s", 2.4, 1.3, size=11)
+    for x, text in ((2.0, "model"), (2.9, "cost"), (3.8, "limits")):
+        d.wire((x, 3.1), (x, y + 0.65), colour=MUTED)
+        d.text(x, 3.27, text, MUTED, 10)
+    d.wire((4.1, y), (5.6, y), colour=FORCE)
+    d.text(4.83, y + 0.38, "25 planned\nforces", FORCE, 10)
+    d.block(6.4, y, "Use only\nthe first", 1.6, 0.9, size=11)
+    d.wire((7.2, y), (8.8, y), colour=FORCE)
+    d.text(8.0, y + 0.22, r"force $F$", FORCE)
+    d.block(9.7, y, "Cart and pole", 1.8, 1.0)
+    d.wire((10.6, y), (12.4, y), colour=POLE)
+    d.text(11.9, y + 0.22, r"$x,\ \theta$", POLE)
+    d.tap(11.3, y, POLE)
+    d.wire((11.3, y), (11.3, 0.6), (8.0, 0.6), colour=POLE)
+    d.block(6.8, 0.6, "Add the speeds\n(rate of change)", 2.4, 0.8, size=11)
+    d.wire((5.6, 0.6), (0.9, 0.6), (0.9, y), (1.7, y))
+    d.text(3.4, 0.82, "state")
+    d.group(1.45, 1.1, 7.45, 3.6, "")
+    d.text(5.9, 3.27, "MPC: all of this again every 4 ms", MUTED, 10)
+    d.save(RESULTS / "diagram_mpc.svg")
+
+
+def learning():
+    d = Diagram(12.0, 4.6)
+    y = 3.0
+    d.group(0.4, 2.0, 6.9, 4.4, "Practice: many copies at once")
+    d.block(1.9, y, "Policy\n(small network)", 2.0, 0.9, size=11)
+    d.wire((2.9, y), (4.7, y), colour=FORCE)
+    d.text(3.8, y + 0.36, "force, with some\nrandom variation", FORCE, 9.5)
+    d.block(5.6, y, "Equations\nof motion", 1.8, 0.9, size=11)
+    d.wire((5.6, y + 0.45), (5.6, 3.9), (1.9, 3.9), (1.9, y + 0.45), colour=POLE)
+    d.text(3.75, 4.08, "state", POLE)
+    d.wire((6.5, y), (8.2, y))
+    d.text(7.55, y + 0.22, "reward")
+    d.block(9.6, y, "Which actions did better\nthan expected?", 2.8, 0.9, size=11)
+    d.wire((9.6, y - 0.45), (9.6, 1.6), (1.9, 1.6), (1.9, y - 0.45))
+    d.text(7.9, 1.8, "make those more likely", INK, 10)
+    d.text(6.0, 0.95, "Afterwards the policy is fixed. It is used like $-K$ in LQR:", MUTED, 10)
+    d.text(6.0, 0.5, r"state  $\rightarrow$  policy  $\rightarrow$  force", INK, 11)
+    d.save(RESULTS / "diagram_learning.svg")
 
 
 if __name__ == "__main__":
-    import sys
-
-    PREVIEW = "--preview" in sys.argv  # also write PNG copies, to look at while editing
-    plt.rcParams["svg.hashsalt"] = "block-diagrams"  # the same drawing gives the same file
     open_loop()
     textbook_pid()
     angle_loop()
     cascade()
+    lqr()
+    lqr_kalman()
+    kalman_filter()
+    swing_up()
+    mpc()
+    learning()

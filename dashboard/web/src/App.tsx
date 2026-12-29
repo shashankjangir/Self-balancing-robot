@@ -10,7 +10,7 @@ import {TopNav, TopNavHeading} from '@astryxdesign/core/TopNav';
 import {useEffect, useRef, useState} from 'react';
 import {Controls} from './Controls';
 import {SceneView} from './SceneView';
-import {type Scene, type Simulation, useSimulation} from './simulation';
+import {type Scene, type Simulation, type State, useSimulation} from './simulation';
 import {Trace} from './Trace';
 
 const START_COMMAND = String.raw`.venv\Scripts\python dashboard\server.py`;
@@ -21,10 +21,14 @@ function RunControls({sim, scene, running, isDisabled}: {
 }) {
   const [speed, setSpeed] = useState(1);
   const clock = useRef<HTMLSpanElement>(null);
+  const mode = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const tick = () => {
       if (clock.current) clock.current.textContent = `${(sim.frame?.time ?? 0).toFixed(2)} s`;
+      const doing = sim.frame?.mode ?? '';
+      // Only when it changes, or a screen reader would repeat it.
+      if (mode.current && mode.current.textContent !== doing) mode.current.textContent = doing;
     };
     tick();
     return sim.onFrame(tick);
@@ -54,6 +58,7 @@ function RunControls({sim, scene, running, isDisabled}: {
         ))}
       </SegmentedControl>
       <div className="clock">
+        <Text type="supporting"><span ref={mode} role="status" /></Text>
         <Text type="large" hasTabularNumbers>
           <span className="visually-hidden">Simulated time </span>
           <span ref={clock} />
@@ -63,22 +68,27 @@ function RunControls({sim, scene, running, isDisabled}: {
   );
 }
 
-function Workspace({sim, scene, running, isDisabled}: {
-  sim: Simulation; scene: Scene; running: boolean; isDisabled: boolean;
+function Workspace({sim, scene, state, isDisabled, onChoose}: {
+  sim: Simulation; scene: Scene; state: State; isDisabled: boolean; onChoose: (system: string) => void;
 }) {
+  // Many plots go side by side, so that the 3D view keeps its height.
+  const columns = scene.readings.length > 3 ? 2 : 1;
   return (
     <div className="workspace">
       <section className="stage" aria-label="Simulation">
-        <SceneView sim={sim} scene={scene} />
-        <RunControls sim={sim} scene={scene} running={running} isDisabled={isDisabled} />
+        <SceneView sim={sim} scene={scene} systems={state.systems} onChoose={onChoose} />
+        <RunControls key={scene.id} sim={sim} scene={scene} running={state.running} isDisabled={isDisabled} />
       </section>
-      <section className="traces" aria-label="Measurements">
+      <section className={columns > 1 ? 'traces is-paired' : 'traces'} aria-label="Measurements">
         {scene.readings.map((reading, i) => (
-          <Trace key={reading.id} sim={sim} reading={reading} hasAxis={i === scene.readings.length - 1} />
+          <Trace
+            key={`${scene.id} ${reading.id}`} sim={sim} scene={scene} reading={reading}
+            hasAxis={i >= scene.readings.length - columns}
+          />
         ))}
       </section>
       <section className="controls" aria-label="Controls">
-        <Controls sim={sim} scene={scene} isDisabled={isDisabled} />
+        <Controls key={scene.id} sim={sim} scene={scene} state={state} isDisabled={isDisabled} />
       </section>
     </div>
   );
@@ -95,7 +105,8 @@ function Loading() {
 }
 
 export function App() {
-  const {sim, status, systems, scene, running, error} = useSimulation();
+  const {sim, state} = useSimulation();
+  const {status, systems, scene, error} = state;
   const [chosen, setChosen] = useState(systemInUrl);
   const system = systems.find(s => s.id === chosen) ?? systems[0];
   const firstReady = systems.find(s => s.ready);
@@ -122,6 +133,7 @@ export function App() {
   };
 
   const isClosed = status === 'closed';
+  const isOld = systems.some(s => s.ready && !s.scene); // it was started before the systems shared a lab
   return (
     <AppShell
       variant="wash"
@@ -143,6 +155,13 @@ export function App() {
             title="The simulation server is not running"
             description={`Start it from the project folder with ${START_COMMAND}. This page reconnects by itself.`}
           />
+        ) : isOld ? (
+          <Banner
+            status="warning"
+            container="section"
+            title="The simulation server is older than this page"
+            description={`Stop it with Ctrl+C, then start it again with ${START_COMMAND}.`}
+          />
         ) : error ? (
           <Banner status="warning" container="section" title={error} />
         ) : undefined
@@ -162,7 +181,7 @@ export function App() {
           />
         </div>
       ) : scene ? (
-        <Workspace key={id} sim={sim} scene={scene} running={running} isDisabled={isClosed} />
+        <Workspace sim={sim} scene={scene} state={state} isDisabled={isClosed} onChoose={choose} />
       ) : (
         <Loading />
       )}

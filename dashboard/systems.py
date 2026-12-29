@@ -1,72 +1,41 @@
-"""What the dashboard knows about each balancing system.
+"""The five balancing systems on the dashboard, and the simulation that one browser tab runs."""
 
-To add a system, write a class like CartPendulum and set it in SYSTEMS. The web page
-builds its 3D view, controls and plots from these descriptions, so it needs no change.
-"""
-
+import importlib
 import sys
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from pathlib import Path
+
+from describe import Control, Controller, Drive, Reading
 
 import mujoco
 import numpy as np
 
-sys.path.append(str(Path(__file__).parents[1] / "systems" / "cart_pendulum"))
+from plant_view import PlantView, si
+
+SYSTEMS_FOLDER = Path(__file__).parents[1] / "systems"
+sys.path.append(str(SYSTEMS_FOLDER / "cart_pendulum"))
 import cart_pendulum  # noqa: E402
+import cart_plant  # noqa: E402
+import kalman  # noqa: E402
+import lqr  # noqa: E402
+import mpc  # noqa: E402
 import pid  # noqa: E402
+import swing_up  # noqa: E402
 
 
-@dataclass(frozen=True)
-class Control:
-    """A number the user can set."""
-
-    id: str
-    label: str
-    min: float
-    max: float
-    step: float
-    default: float
-    unit: str
-
-
-@dataclass(frozen=True)
-class Drive(Control):
-    """A control that pushes on the system. Drawn as an arrow on a body, along an axis."""
-
-    body: str = ""
-    axis: tuple[float, float, float] = (1, 0, 0)
-    negative: str = ""  # button text for pushing each way
-    positive: str = ""
-
-
-@dataclass(frozen=True)
-class Reading:
-    """A number that is plotted. Takes the colour of a drawn part, or of the drive."""
-
-    id: str
-    label: str
-    min: float
-    max: float
-    decimals: int
-    unit: str
-    geom: str = ""
-
-
-@dataclass(frozen=True)
-class Controller:
-    """An automatic controller the user can switch on, and its settings."""
-
-    id: str
-    name: str
-    gains: list[Control]
-
-
-class CartPendulum:
+class CartPendulum(PlantView):
+    folder = "cart_pendulum"
+    plant_class = cart_plant.CartPendulum
     view = {"centre": (0, 0, 0), "width": 2.4}
-    drive = Drive(
-        "force", "Force on the cart", -10, 10, 0.1, 0, "N",
-        body="cart", negative="Push left", positive="Push right",
-    )  # fmt: skip
+    environment = "bench"
+    drives = [
+        Drive("force", "Force on the cart", -10, 10, 0.1, 0, "N",
+              body="cart", negative="Push left", positive="Push right"),
+    ]  # fmt: skip
+    grab = ("cart", "pole")
+    pose_joints = ("slide", "hinge")
+    grab_strength = 30.0
+    has_filter = False
     start = [
         Control("angle", "Pole angle", -180, 180, 1, 1, "°"),
         Control("position", "Cart position", -0.9, 0.9, 0.01, 0, "m"),
@@ -94,10 +63,15 @@ class CartPendulum:
         Reading("force", "Force on the cart", -10, 10, 1, "N"),
     ]
 
-    controllers = [
+    sensors = [
+        Control("angle", "Angle sensor noise", 0, 2, 0.05, 0, "°"),
+        Control("position", "Position sensor noise", 0, 10, 0.5, 0, "mm"),
+    ]
+    designed = [
         Controller(
             "pid",
             "PID",
+            "Two loops, one inside the other.",
             [
                 Control("angle_p", "Angle P", 0, 100, 1, pid.Gains.angle_p, "N/rad"),
                 Control("angle_d", "Angle D", 0, 15, 0.5, pid.Gains.angle_d, "N·s/rad"),
@@ -105,37 +79,122 @@ class CartPendulum:
                 Control("position_i", "Position I", 0, 0.3, 0.01, pid.Gains.position_i, "rad/m·s"),
                 Control("position_d", "Position D", 0, 0.6, 0.01, pid.Gains.position_d, "rad·s/m"),
             ],
-        )
-    ]
-    control_period = cart_pendulum.PERIOD
+        ),
+        Controller(
+            "lqr",
+            "LQR",
+            "Say how much error and force you accept. The maths finds the gains.",
+            [
+                Control(
+                    "position", "Accepted cart error", 0.02, 0.5, 0.01, lqr.Tolerances.position, "m"
+                ),
+                Control("angle", "Accepted lean", 1, 20, 0.5, lqr.Tolerances.angle, "°"),
+                Control("force", "Accepted force", 0.5, 10, 0.5, lqr.Tolerances.force, "N"),
+            ],
+        ),
+        Controller(
+            "lqr-kalman",
+            "LQR with Kalman filter",
+            "Made for noisy sensors. These say how far off the filter believes each source is.",
+            [
+                Control("angle", "Believed angle noise", 0.05, 2, 0.05, kalman.Trust.angle, "°"),
+                Control(
+                    "position", "Believed position noise", 0.0005, 0.01, 0.0005,
+                    kalman.Trust.position, "m",
+                ),
+                Control("push", "Believed unknown push", 0.1, 10, 0.1, kalman.Trust.push, "N"),
+            ],
+        ),
+        Controller(
+            "mpc",
+            "MPC",
+            "Plans ahead at every step and keeps within these limits when it can. Start near the "
+            "end of the rail, leaning outwards, and compare it with LQR.",
+            [
+                Control("position", "Cart limit", 0.1, 0.95, 0.05, mpc.Limits.position, "m"),
+                Control("lean", "Lean limit", 1, 40, 1, mpc.Limits.lean, "°"),
+                Control("force", "Force limit", 1, 10, 0.5, mpc.Limits.force, "N"),
+                Control("horizon", "Look-ahead", 0.02, 1, 0.02, mpc.HORIZON, "s"),
+            ],
+        ),
+        Controller(
+            "energy",
+            "Swing-up by energy",
+            "Pushes in time with the swing, then balances. Set the start pole angle to 180° to "
+            "begin hanging.",
+            [],
+        ),
+        Controller(
+            "planned",
+            "Swing-up by plan",
+            "Follows a saved motion, then balances. If the pole is swinging, it stops the swing "
+            "first. Set the start pole angle to 180° to begin hanging.",
+            [],
+        ),
+    ]  # fmt: skip
 
-    def __init__(self):
-        self.values = cart_pendulum.DEFAULTS
-        self.model = cart_pendulum.load_model()
-        self.data = mujoco.MjData(self.model)
+    @property
+    def controllers(self):
+        learned = [c for c in super().controllers if c.id.startswith("learned-")]
+        return [*self.designed, *learned]
 
     def height(self) -> float:
         """How much height the 3D view must show, in metres."""
-        return 2 * self.values.pole_length + 0.15
+        return 2 * self.true_plant.params.pole_length + 0.15
 
-    def set_param(self, name: str, value: float) -> None:
-        self.values = replace(self.values, **{name: value})
-        cart_pendulum.apply_params(self.model, self.values)
+    def start_state(self, start):
+        return np.array([start["position"], np.radians(start["angle"]),
+                         start["velocity"], np.radians(start["angle_rate"])])  # fmt: skip
 
     def make_controller(self, name: str):
-        return {"pid": pid.Pid}[name]()
+        if name.startswith("learned-"):
+            return super().make_controller(name)
+        return {
+            "pid": pid.Pid,
+            "lqr": lqr.Lqr,
+            "lqr-kalman": kalman.LqrKalman,
+            "mpc": mpc.Mpc,
+            "energy": swing_up.EnergySwingUp,
+            "planned": swing_up.PlannedSwingUp,
+        }[name]()
 
-    def set_gain(self, controller, name: str, value: float) -> None:
-        controller.gains = replace(controller.gains, **{name: value})
+    def change_setting(self, controller, name: str, value: float) -> None:
+        change = {name: value}
+        match controller:
+            case pid.Pid():
+                controller.gains = replace(controller.gains, **change)
+            case lqr.Lqr():
+                controller.tolerances = replace(controller.tolerances, **change)
+            case kalman.LqrKalman():
+                controller.filter.trust = replace(controller.filter.trust, **change)
+            case mpc.Mpc() if name == "horizon":
+                controller.configure(controller.limits, value)
+            case mpc.Mpc():
+                controller.configure(replace(controller.limits, **change), controller.horizon)
 
-    def control(self, controller) -> float:
-        """The controller's push. It aims for the nearest upright, however often the pole spun."""
+    def control(self, controller, rng):
+        """The controller's push, from noisy measurements.
+
+        It aims for the nearest upright, however often the pole spun.
+        """
         x, theta = self.data.qpos
-        return controller.force(x, (theta + np.pi) % (2 * np.pi) - np.pi)
+        x += self.noise["position"] / 1000 * rng.standard_normal()
+        theta += np.radians(self.noise["angle"]) * rng.standard_normal()
+        theta = cart_pendulum.wrap(theta)
+        if hasattr(controller, "act"):
+            return controller.act(np.array([x, theta]))
+        return np.array([controller.force(x, theta)])
 
-    def set_state(self, start: dict[str, float]) -> None:
-        self.data.qpos[:] = start["position"], np.radians(start["angle"])
-        self.data.qvel[:] = start["velocity"], np.radians(start["angle_rate"])
+    def mode(self, controller) -> str:
+        if hasattr(controller, "law"):
+            return super().mode(controller)
+        if isinstance(controller, swing_up.SwingUp):
+            return "Balancing" if controller.balancing else "Swinging up"
+        return ""
+
+    def refresh_policy(self, controller) -> None:
+        if hasattr(controller, "law"):
+            super().refresh_policy(controller)
 
     def read(self) -> dict[str, float]:
         x, theta = self.data.qpos
@@ -143,12 +202,19 @@ class CartPendulum:
         return {"angle": wrapped, "position": x, "force": self.data.ctrl[0]}
 
 
+def view_of(folder):
+    """The View class in view_<folder>.py, or None while that system is not built."""
+    if not Path(__file__).with_name(f"view_{folder}.py").exists():
+        return None
+    return importlib.import_module(f"view_{folder}").View
+
+
 SYSTEMS = {
     "cart-pendulum": ("Cart pendulum", CartPendulum),
-    "two-wheel-robot": ("Two-wheel robot", None),
-    "ball-and-plate": ("Ball and plate", None),
-    "double-pendulum": ("Double pendulum", None),
-    "ballbot": ("Ballbot", None),
+    "two-wheel-robot": ("Two-wheel robot", view_of("two_wheel_robot")),
+    "ball-and-plate": ("Ball and plate", view_of("ball_and_plate")),
+    "double-pendulum": ("Double pendulum", view_of("double_pendulum")),
+    "ballbot": ("Ballbot", view_of("ballbot")),
 }
 
 
@@ -158,15 +224,18 @@ class Session:
     SPEEDS = (0.1, 0.25, 0.5, 1.0)
 
     def __init__(self, system_id: str):
+        self.id = system_id
         self.system = SYSTEMS[system_id][1]()
         self.start = {c.id: c.default for c in self.system.start}
         self.running = False
         self.speed = 1.0
-        self.drive = 0.0  # the user's push
+        self.drives = {d.id: 0.0 for d in self.system.drives}  # the user's pushes
         self.controller = None  # None means the user drives alone
-        self.gains: list[Control] = []
-        self._auto = 0.0  # the controller's push, held until its next step
+        self.settings: list[Control] = []
+        self._none = np.zeros(len(self.system.plant.limits))
+        self._auto = self._none  # the controller's push, held until its next step
         self._owed = 0.0  # simulated seconds not yet stepped
+        self._grab = None  # (body, the point held in the body's own coordinates, where to pull it)
         self.reset()
 
     def reset(self) -> None:
@@ -174,14 +243,14 @@ class Session:
         self._owed = 0.0
         mujoco.mj_resetData(self.system.model, self.system.data)
         self.system.set_state(self.start)
-        self._auto = 0.0
+        self._auto = self._none
+        self._rng = np.random.default_rng(0)  # the same noise in every run, so runs compare
         if self.controller:
             self.controller.reset()
         self._refresh()
 
     def _apply_push(self) -> None:
-        limits = self.system.drive
-        self.system.data.ctrl[0] = np.clip(self.drive + self._auto, limits.min, limits.max)
+        self.system.apply(self.system.drive_inputs(self.drives) + self._auto)
 
     def _refresh(self) -> None:
         self._apply_push()
@@ -203,13 +272,82 @@ class Session:
         self._apply_push()
         for _ in range(steps):
             if self.controller and round(data.time / model.opt.timestep) % every == 0:
-                self._auto = self.system.control(self.controller)
+                self._auto = self.system.control(self.controller, self._rng)
                 self._apply_push()
+            if self._grab:
+                self._pull()
             mujoco.mj_step(model, data)
+        data.qfrc_applied[:] = 0
         if not (np.isfinite(data.qpos).all() and np.isfinite(data.qvel).all()):
             self.reset()
             raise ValueError("The simulation became unstable and was reset.")
         self._refresh()
+
+    # Dragging with the mouse.
+
+    def _held_point(self) -> np.ndarray:
+        body, point, _ = self._grab
+        data = self.system.data
+        return data.xpos[body] + data.xmat[body].reshape(3, 3) @ point
+
+    def _pull(self) -> None:
+        """Pull on the held point like a spring with some damping, for one step."""
+        model, data = self.system.model, self.system.data
+        body, _, target = self._grab
+        point = self._held_point()
+        jacobian = np.zeros((3, model.nv))
+        mujoco.mj_jac(model, data, jacobian, None, point, body)
+        stretch = target - point
+        stretch *= min(1, 0.5 / (np.linalg.norm(stretch) + 1e-9))  # no stronger than at 0.5 m
+        strength = self.system.grab_strength
+        force = strength * stretch - 0.1 * strength * (jacobian @ data.qvel)
+        data.qfrc_applied[:] = jacobian.T @ force
+
+    def _pose(self) -> None:
+        """While paused, move the system so that the held point goes to the mouse."""
+        system, (body, _, target) = self.system, self._grab
+        model, data = system.model, system.data
+        dofs = [
+            i for i in range(model.nv) if model.joint(model.dof_jntid[i]).name in system.pose_joints
+        ]
+        for _ in range(20):
+            jacobian = np.zeros((3, model.nv))
+            point = self._held_point()
+            mujoco.mj_jac(model, data, jacobian, None, point, body)
+            j = jacobian[:, dofs]
+            move = np.zeros(model.nv)
+            step = j.T @ np.linalg.solve(j @ j.T + 1e-3 * np.eye(3), target - point)
+            move[dofs] = np.clip(step, -0.3, 0.3)
+            mujoco.mj_integratePos(model, data.qpos, move, 1)
+            for i in np.flatnonzero(model.jnt_limited):
+                if model.jnt_type[i] in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE):
+                    spot = model.jnt_qposadr[i]
+                    data.qpos[spot] = np.clip(data.qpos[spot], *model.jnt_range[i])
+            mujoco.mj_kinematics(model, data)
+            mujoco.mj_comPos(model, data)
+        data.qvel[:] = 0
+        system.after_pose()
+        self._auto = self._none
+        if self.controller:
+            self.controller.reset()  # it did not see the move
+        self._refresh()
+
+    def _take(self, geom: int, at) -> None:
+        model, data = self.system.model, self.system.data
+        if not 0 <= geom < model.ngeom:
+            raise ValueError("Unknown part.")
+        body = int(model.geom_bodyid[geom])
+        if model.body(body).name not in self.system.grab:
+            raise ValueError("That part cannot be moved.")
+        at = self._place(at)
+        self._grab = body, data.xmat[body].reshape(3, 3).T @ (at - data.xpos[body]), at
+
+    @staticmethod
+    def _place(point) -> np.ndarray:
+        numbers = isinstance(point, list) and len(point) == 3
+        if not numbers or not all(type(v) in (int, float) and abs(v) < 1000 for v in point):
+            raise ValueError("A place needs three numbers.")
+        return np.array(point, dtype=float)
 
     def handle(self, message: dict) -> None:
         """Apply one message. Raises ValueError if it makes no sense."""
@@ -223,19 +361,37 @@ class Session:
                 self.reset()
             case {"type": "speed", "value": value} if value in self.SPEEDS:
                 self.speed = float(value)
-            case {"type": "drive", "value": value}:
-                self.drive = self._checked(self.system.drive, value)
+            case {"type": "drive", "id": name, "value": value}:
+                self.drives[name] = self._checked(self._find(self.system.drives, name), value)
                 self._refresh()
+            case {"type": "grab", "geom": int(geom), "at": at}:
+                self._take(geom, at)
+            case {"type": "drag", "to": to}:
+                if self._grab:
+                    self._grab = *self._grab[:2], self._place(to)
+                    if not self.running:
+                        self._pose()
+            case {"type": "release"}:
+                self._grab = None
+                self.system.data.qfrc_applied[:] = 0
             case {"type": "controller", "id": None}:
-                self.controller, self.gains, self._auto = None, [], 0.0
+                self.controller, self.settings, self._auto = None, [], self._none
                 self._refresh()
             case {"type": "controller", "id": name}:
                 chosen = self._find(self.system.controllers, name)
                 self.controller = self.system.make_controller(chosen.id)
-                self.gains, self._auto = chosen.gains, 0.0
-            case {"type": "gain", "id": name, "value": value}:
-                gain = self._find(self.gains, name)
-                self.system.set_gain(self.controller, name, self._checked(gain, value))
+                self.settings, self._auto = chosen.settings, self._none
+            case {"type": "setting", "id": name, "value": value}:
+                setting = self._find(self.settings, name)
+                self.system.change_setting(self.controller, name, self._checked(setting, value))
+            case {"type": "goal", "id": name, "value": value}:
+                goal = self._find(self.system.goals, name)
+                self.system.goal_values[name] = self._checked(goal, value)
+            case {"type": "filter", "on": bool(on)} if self.system.has_filter:
+                self.system.set_filter(on, self.controller)
+            case {"type": "sensor", "id": name, "value": value}:
+                control = self._find(self.system.sensors, name)
+                self.system.noise[name] = self._checked(control, value)
             case {"type": "start", "id": name, "value": value}:
                 self.start[name] = self._checked(self._find(self.system.start, name), value)
                 self.reset()
@@ -259,22 +415,40 @@ class Session:
             raise ValueError(f"{control.label} must be a number.")
         return float(np.clip(value, control.min, control.max))
 
+    def refresh_policy(self) -> None:
+        if self.controller:
+            self.system.refresh_policy(self.controller)
+
+    def policy_paths(self) -> dict[str, Path]:
+        return {task.id: self.system.policy_path(task.id) for task in self.system.tasks}
+
     def describe(self) -> dict:
         """Everything the page needs to draw this system and its controls."""
-        system = self.system
+        system, model = self.system, self.system.model
         return {
             "type": "scene",
-            "view": system.view,
-            "drive": asdict(system.drive),
+            "id": self.id,
+            "environment": system.environment,
+            "follow": bool(system.follow),
+            "view": {**system.view, "height": system.height()},
+            "drives": [asdict(d) for d in system.drives],
+            "goals": [asdict(c) for c in system.goals],
             "start": [asdict(c) for c in system.start],
             "controllers": [asdict(c) for c in system.controllers],
+            "sensors": [asdict(c) for c in system.sensors],
+            "hasFilter": system.has_filter,
             "params": [asdict(c) for c in system.params],
             "readings": [asdict(r) for r in system.readings],
+            "tasks": [asdict(t) for t in system.tasks],
+            "grabbable": [
+                i for i in range(model.ngeom)
+                if model.body(model.geom_bodyid[i]).name in system.grab
+            ],
             "speeds": self.SPEEDS,
-        }
+        }  # fmt: skip
 
     def frame(self) -> dict:
-        model, data = self.system.model, self.system.data
+        system, model, data = self.system, self.system.model, self.system.data
         geoms = []
         quat = np.zeros(4)
         for i in range(model.ngeom):
@@ -289,12 +463,31 @@ class Session:
                     "quat": quat.round(6).tolist(),  # w, x, y, z
                 }
             )
+        centre = np.array(system.view["centre"], dtype=float)
+        if system.follow:
+            centre[:2] += data.body(system.follow).xpos[:2]
+        grab = None
+        if self._grab:
+            grab = {"from": self._held_point().round(4).tolist(), "to": self._grab[2].tolist()}
+        applied = np.clip(
+            system.drive_inputs(self.drives) + self._auto, -system.plant.limits, system.plant.limits
+        )
         return {
             "type": "frame",
             "time": round(data.time, 6),
             "running": self.running,
-            "readings": {k: round(float(v), 5) for k, v in self.system.read().items()},
-            "height": self.system.height(),
-            "anchor": data.body(self.system.drive.body).xpos.round(5).tolist(),
+            "readings": {k: round(float(v), 5) for k, v in system.read().items()},
+            "height": system.height(),
+            "drives": {k: round(float(v), 4) for k, v in system.drive_values(applied).items()},
+            "anchors": {
+                d.id: {
+                    "pos": data.body(d.body).xpos.round(5).tolist(),
+                    "axis": np.round(system.drive_axis(d), 4).tolist(),
+                }
+                for d in system.drives
+            },
+            "centre": centre.round(4).tolist(),
+            "grab": grab,
+            "mode": system.mode(self.controller) if self.controller else "",
             "geoms": geoms,
         }

@@ -22,3 +22,9 @@ AGENTS.md
 .idea/
 .DS_Store
 Thumbs.db
+
+# Compiled C++ controller
+controller/build/
+
+# Local code graph
+graphify-out/

@@ -1,6 +1,6 @@
 import {Text} from '@astryxdesign/core/Text';
 import {type PointerEvent, useEffect, useRef} from 'react';
-import {type Reading, type Simulation, WINDOW} from './simulation';
+import {driveColour, type Frame, type Reading, type Scene, type Simulation, WINDOW} from './simulation';
 
 const TICK = 2; // seconds between time labels
 
@@ -9,8 +9,23 @@ function format(value: number, {decimals, unit}: Reading) {
   return unit === '°' ? text + unit : `${text} ${unit}`;
 }
 
+/** The colour of the part or the drive that a reading is about. */
+function colourOf(reading: Reading, scene: Scene, frame: Frame | null, token: (name: string) => string) {
+  const part = frame?.geoms.find(g => g.name === reading.geom && reading.geom);
+  if (part) {
+    const [r, g, b] = part.rgba;
+    // A pale part would vanish on the white page, so its line is a darker shade of the same hue.
+    const shade = Math.min(1, 0.55 / (0.3 * r + 0.59 * g + 0.11 * b));
+    return `rgb(${[r, g, b].map(c => Math.round(c * shade * 255)).join(' ')})`;
+  }
+  const drive = scene.drives.findIndex(d => d.id === reading.id || d.label === reading.label);
+  return token(drive < 0 ? '--trace-ink' : driveColour(drive));
+}
+
 /** One measurement over the last few seconds, in the colour of the part it measures. */
-export function Trace({sim, reading, hasAxis}: {sim: Simulation; reading: Reading; hasAxis: boolean}) {
+export function Trace({sim, scene, reading, hasAxis}: {
+  sim: Simulation; scene: Scene; reading: Reading; hasAxis: boolean;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const value = useRef<HTMLSpanElement>(null);
   const swatch = useRef<HTMLSpanElement>(null);
@@ -23,6 +38,10 @@ export function Trace({sim, reading, hasAxis}: {sim: Simulation; reading: Readin
     const grid = token('--trace-grid');
     const ink = token('--trace-ink');
     const font = `12px ${style.fontFamily}`;
+
+    const levels = [...new Set([reading.max, 0, reading.min])].filter(
+      v => v >= reading.min && v <= reading.max,
+    );
 
     const draw = () => {
       if (!swatch.current || !value.current) return; // the page has just closed this plot
@@ -50,7 +69,7 @@ export function Trace({sim, reading, hasAxis}: {sim: Simulation; reading: Readin
       context.fillStyle = ink;
       context.textAlign = 'right';
       context.textBaseline = 'middle';
-      for (const level of [reading.max, 0, reading.min]) {
+      for (const level of levels) {
         const y = Math.round(yOf(level)) + 0.5;
         context.beginPath();
         context.moveTo(left, y);
@@ -67,10 +86,7 @@ export function Trace({sim, reading, hasAxis}: {sim: Simulation; reading: Readin
         }
       }
 
-      const part = sim.frame?.geoms.find(g => g.name === reading.geom && reading.geom);
-      const colour = part
-        ? `rgb(${part.rgba.slice(0, 3).map(c => Math.round(c * 255)).join(' ')})`
-        : token('--part-drive');
+      const colour = colourOf(reading, scene, sim.frame, token);
       swatch.current.style.background = colour;
       context.strokeStyle = colour;
       context.lineWidth = 2;
@@ -117,7 +133,7 @@ export function Trace({sim, reading, hasAxis}: {sim: Simulation; reading: Readin
       unsubscribe();
       sizer.disconnect();
     };
-  }, [sim, reading, hasAxis]);
+  }, [sim, scene, reading, hasAxis]);
 
   const point = (event: PointerEvent) => {
     const box = event.currentTarget.getBoundingClientRect();

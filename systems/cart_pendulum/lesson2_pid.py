@@ -1,35 +1,17 @@
 """Lesson 2: balance the pole with PID. Writes the target table, plots and a GIF to results/."""
 
-from pathlib import Path
-
-import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import mujoco
 import numpy as np
-from PIL import Image
 
-import cart_pendulum as cp
+import drawing
+from drawing import CART, FORCE, INK, MUTED, POLE, RESULTS, style
 from pid import Gains, Pid
 from trials import largest_recoverable_lean, simulate, target_rows
-
-RESULTS = Path(__file__).with_name("results")
-FPS = 25
-INK, MUTED, GRID = "#191919", "#666666", "#e7e7e7"
-POLE, CART, FORCE = "#d9541e", "#1f6fd0", "#00806a"  # as in the 3D view and the dashboard
 
 P_ONLY = Gains(angle_d=0, position_p=0, position_i=0, position_d=0)
 ANGLE_ONLY = Gains(position_p=0, position_i=0, position_d=0)
 NO_I = Gains(position_i=0)
 FULL = Gains()
-
-
-def style(ax, title=""):
-    ax.set_title(title, loc="left", fontsize=10, color=INK)
-    ax.grid(axis="y", color=GRID, lw=0.8)
-    ax.tick_params(colors=MUTED, length=0, labelsize=9)
-    ax.spines[:].set_visible(False)
 
 
 def plot_build_up():
@@ -83,40 +65,17 @@ def plot_side_push():
     plt.close(fig)
 
 
-def record():
-    """The full controller catching a 10 degree lean."""
-    _, states, _ = simulate(Pid(FULL), 10, 4)
-    model = cp.load_model()
-    data = mujoco.MjData(model)
-    frames = []
-    with mujoco.Renderer(model, 270, 480) as renderer:
-        for state in states[:: round(1 / FPS / model.opt.timestep)]:
-            data.qpos[:] = state[:2]
-            mujoco.mj_forward(model, data)
-            renderer.update_scene(data, camera="side")
-            frames.append(Image.fromarray(renderer.render()))
-    frames[0].save(
-        RESULTS / "lesson2_pid.gif", save_all=True, append_images=frames[1:],
-        duration=1000 // FPS, loop=0, optimize=True,
+def write_table():
+    rows = [[*row[:3], drawing.verdict(row[3])] for row in target_rows(Pid(FULL))]
+    drawing.write_results(
+        "lesson2_targets", "PID targets",
+        drawing.table(["Target", "Required", "Measured", "Result"], rows),
     )  # fmt: skip
 
 
-def write_table():
-    lines = ["| Target | Required | Measured | Result |", "|---|---|---|---|"]
-    for target, required, measured, passed in target_rows(Pid(FULL)):
-        lines.append(f"| {target} | {required} | {measured} | {'Pass' if passed else 'Fail'} |")
-    table = "\n".join(lines)
-    (RESULTS / "lesson2_targets.md").write_text(
-        "# PID targets, in simulation\n\nWritten by lesson2_pid.py.\n\n" + table + "\n",
-        encoding="utf-8",
-    )
-    print(table)
-
-
 if __name__ == "__main__":
-    RESULTS.mkdir(exist_ok=True)
     write_table()
     print(f"Largest starting lean it recovers from: {largest_recoverable_lean(Pid(FULL))} degrees")
     plot_side_push()
     plot_build_up()
-    record()
+    drawing.record(simulate(Pid(FULL), 10, 4)[1], "lesson2_pid")

@@ -3,30 +3,53 @@ import {useEffect, useState} from 'react';
 export type Control = {
   id: string; label: string; min: number; max: number; step: number; default: number; unit: string;
 };
-export type Drive = Control & {axis: [number, number, number]; negative: string; positive: string};
+export type Vector = [number, number, number];
+export type Drive = Control & {
+  body: string; axis: Vector; negative: string; positive: string; keys: [string, string];
+};
 export type Reading = {
   id: string; label: string; min: number; max: number; decimals: number; unit: string; geom: string;
 };
-export type Controller = {id: string; name: string; gains: Control[]};
+export type Controller = {id: string; name: string; note: string; settings: Control[]};
+export type Task = {id: string; name: string; note: string};
 export type Scene = {
-  view: {centre: [number, number, number]; width: number};
-  drive: Drive; controllers: Controller[]; start: Control[]; params: Control[]; readings: Reading[]; speeds: number[];
+  id: string; environment: 'bench' | 'floor';
+  /** Whether the camera keeps up with frame.centre. */
+  follow: boolean;
+  view: {centre: Vector; width: number; height: number};
+  drives: Drive[]; goals: Control[]; controllers: Controller[]; start: Control[]; sensors: Control[];
+  hasFilter: boolean; params: Control[]; readings: Reading[]; tasks: Task[]; speeds: number[];
+  /** Which of frame.geoms can be dragged. */
+  grabbable: number[];
 };
 export type Geom = {
-  name: string; shape: string; size: [number, number, number];
-  rgba: [number, number, number, number]; pos: [number, number, number];
+  name: string; shape: string; size: Vector; rgba: [number, number, number, number]; pos: Vector;
   quat: [number, number, number, number];
 };
 export type Frame = {
   time: number; running: boolean; readings: Record<string, number>; height: number;
-  anchor: [number, number, number]; geoms: Geom[];
+  drives: Record<string, number>; anchors: Record<string, {pos: Vector; axis: Vector}>;
+  centre: Vector; grab: {from: Vector; to: Vector} | null; mode: string; geoms: Geom[];
 };
-export type System = {id: string; name: string; ready: boolean};
+export type Training = {
+  state: 'idle' | 'running' | 'done' | 'stopped' | 'error';
+  system: string | null; task: string | null; elapsed: number; minutes: number; steps: number;
+  scores: number[]; survived: number; message: string;
+};
+export type Policy = {survived: number; reward: number; steps: number};
+/** The saved policy of each task, or null for a task that has none. */
+export type Policies = Record<string, Policy | null>;
+/** A system, with what it looks like before anyone touched it. */
+export type System = {id: string; name: string; ready: boolean; scene?: Scene; frame?: Frame};
 type Sample = {time: number; readings: Record<string, number>};
-type State = {
+export type State = {
   status: 'connecting' | 'open' | 'closed';
   systems: System[]; scene: Scene | null; running: boolean; error: string;
+  training: Training | null; policies: Policies;
 };
+
+/** The carts on a rail only move left, right, up and down as seen from the front. */
+export const movesInOnePlane = (scene: Scene) => scene.environment === 'bench' && scene.id !== 'ball-and-plate';
 
 /** Seconds of simulated time the plots show. */
 export const WINDOW = 10;
@@ -39,11 +62,14 @@ export class Simulation {
   history: Sample[] = [];
   /** Where the pointer is across the plots, from 0 to 1, or null. */
   hover: number | null = null;
-  state: State = {status: 'connecting', systems: [], scene: null, running: false, error: ''};
+  state: State = {
+    status: 'connecting', systems: [], scene: null, running: false, error: '', training: null, policies: {},
+  };
   private socket: WebSocket | null = null;
   private retry = 0;
   private drawing = 0;
   private wanted: string | null = null;
+  private isOpening = false; // frames that arrive now are still of the system before
   private views = new Set<() => void>();
   private watchers = new Set<() => void>();
 
@@ -72,7 +98,10 @@ export class Simulation {
     this.wanted = system;
     this.frame = null;
     this.history = [];
-    this.update({scene: null, running: false, error: ''});
+    // The server told about every system at the start, so there is nothing to wait for.
+    const scene = this.state.systems.find(s => s.id === system)?.scene ?? null;
+    this.isOpening = true;
+    this.update({scene, running: false, error: '', training: null, policies: {}});
     if (system) this.send({type: 'open', system});
   }
 
@@ -101,13 +130,17 @@ export class Simulation {
       this.update({status: 'open', systems: message.systems as System[]});
       if (this.wanted) this.open(this.wanted);
     } else if (message.type === 'scene') {
-      this.update({scene: message as unknown as Scene});
+      this.isOpening = message.id !== this.wanted; // the answer to an earlier choice changes nothing
+    } else if (message.type === 'training') {
+      this.update({training: message as unknown as Training});
+    } else if (message.type === 'policies') {
+      this.update({policies: message.saved as Policies});
     } else if (message.type === 'error') {
       this.update({error: message.message as string});
     } else if (message.type === 'frame') {
       // The server sends the next frame only after this, so none can queue up.
       this.send({type: 'seen'});
-      if (this.state.scene) this.addFrame(message as unknown as Frame);
+      if (this.state.scene && !this.isOpening) this.addFrame(message as unknown as Frame);
     }
   }
 
@@ -137,6 +170,10 @@ export class Simulation {
   }
 }
 
+/** CSS variables for the arrows and plots of the drives, in order. */
+const DRIVE_COLOURS = ['--part-drive', '--part-drive-2', '--part-drive-3'];
+export const driveColour = (index: number) => DRIVE_COLOURS[index % DRIVE_COLOURS.length];
+
 export function useSimulation() {
   const [sim] = useState(() => new Simulation());
   const [state, setState] = useState(sim.state);
@@ -148,5 +185,5 @@ export function useSimulation() {
       stop();
     };
   }, [sim]);
-  return {sim, ...state};
+  return {sim, state};
 }

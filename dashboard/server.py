@@ -19,7 +19,9 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
 from systems import SYSTEMS, Session
+from training import Training, saved
 
+training = Training()
 DIST = (Path(__file__).parent / "web" / "dist").resolve()
 FRAME_PAUSE = 0.005  # s; Windows rounds this up to about 1/64 s
 NOT_BUILT = "The page is not built yet. In dashboard/web, run: npm install, then npm run build"
@@ -45,17 +47,39 @@ def serve_page(connection, request):
     return Response(HTTPStatus.OK, "OK", headers, body)
 
 
+def tour() -> list[dict]:
+    """All systems, each as it looks before anyone touched it: they stand in one lab on the page."""
+    systems = []
+    for key, (name, build) in SYSTEMS.items():
+        system = {"id": key, "name": name, "ready": build is not None}
+        if build is not None:
+            session = Session(key)
+            system |= {"scene": session.describe(), "frame": session.frame()}
+        systems.append(system)
+    return systems
+
+
+def start_training(session, message):
+    task, minutes = message.get("task"), message.get("minutes")
+    if task not in session.policy_paths():
+        raise ValueError("Unknown training task.")
+    if type(minutes) not in (int, float) or not 0 < minutes <= 240:
+        raise ValueError("The training time must be between 0 and 240 minutes.")
+    training.start(session.id, task, minutes)
+
+
 async def talk(websocket):
     """Run one browser tab's simulation until it disconnects."""
     session: Session | None = None
     changed = False
     unseen = False  # a frame is on its way; wait, so a slow page never falls behind
+    told = None  # the training news and saved policies that this page knows about
 
     async def send(message):
         await websocket.send(json.dumps(message))
 
     async def receive():
-        nonlocal session, changed, unseen
+        nonlocal session, changed, unseen, told
         async for raw in websocket:
             try:
                 message = json.loads(raw)
@@ -68,20 +92,44 @@ async def talk(websocket):
                     if system is None or system[1] is None:
                         raise ValueError("That system is not built yet.")
                     session = Session(message["system"])
+                    told = None
                     await send(session.describe())
+                elif kind == "train" and session is not None:
+                    start_training(session, message)
+                elif kind == "stop-training":
+                    training.stop()
                 elif session is not None:
                     session.handle(message)
                 changed = True
             except (ValueError, TypeError) as error:
                 await send({"type": "error", "message": str(error)})
 
+    async def tell_training():
+        """Send news about training, and which policies exist, whenever that changes."""
+        nonlocal told, changed
+        paths = session.policy_paths()
+        now = training.version, [p.stat().st_mtime if p.exists() else 0 for p in paths.values()]
+        if now == told:
+            return
+        policies_changed = told is None or now[1] != told[1]
+        told = now
+        await send(training.progress)
+        if policies_changed:
+            session.refresh_policy()
+            await send({"type": "policies", "saved": {k: saved(p) for k, p in paths.items()}})
+
     async def stream():
         nonlocal changed, unseen
+        checked = 0.0
         last = time.perf_counter()
         while True:
             await asyncio.sleep(FRAME_PAUSE)
             now = time.perf_counter()
             elapsed, last = now - last, now
+            if session is not None and (told is None or now - checked > 0.25):
+                checked = now
+                training.poll()
+                await tell_training()
             if session is None or not (session.running or changed):
                 continue
             try:
@@ -94,15 +142,7 @@ async def talk(websocket):
             changed, unseen = False, True
             await send(session.frame())
 
-    await send(
-        {
-            "type": "systems",
-            "systems": [
-                {"id": key, "name": name, "ready": build is not None}
-                for key, (name, build) in SYSTEMS.items()
-            ],
-        }
-    )
+    await send({"type": "systems", "systems": tour()})
     streaming = asyncio.create_task(stream())
     try:
         await receive()
@@ -140,3 +180,5 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         pass
+    finally:
+        training.close()

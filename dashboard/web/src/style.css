@@ -3,9 +3,19 @@
 /* Hallmark · waive 26b · every button, tab and slider is an Astryx component · Astryx styles their active and disabled states, so this file has no control of its own */
 :root {
   --part-drive: #00806a;
+  --part-drive-2: #8a6d00;
+  --part-drive-3: #b0305c;
   --trace-grid: #d9e1e8;
   --trace-ink: #4a5b6b;
   --view-paper: #f7f9fb;
+
+  /* Motion tokens from transitions.dev */
+  --motion-quick: 150ms;
+  --motion-fast: 250ms;
+  --motion-slow: 400ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-distance: 8px;
+  --motion-blur: 2px;
 }
 
 /* Astryx draws the focus ring on its own controls; this covers anything else. */
@@ -69,14 +79,31 @@ body {
 .traces {
   grid-area: traces;
   display: grid;
-  gap: var(--spacing-2);
+  gap: var(--spacing-2) var(--spacing-6);
   padding: var(--spacing-3) var(--spacing-4);
+}
+
+.traces.is-paired {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .controls {
   grid-area: controls;
   min-height: 0;
   overflow-y: auto;
+}
+
+.control-tabs {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  padding: var(--spacing-2) var(--spacing-2) 0;
+  background: var(--color-background-surface);
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+}
+
+.control-panel {
   padding: var(--spacing-4);
 }
 
@@ -90,18 +117,170 @@ body {
 .view canvas {
   position: absolute;
   inset: 0;
-  cursor: grab;
+}
+
+/* Skeleton reveal, from transitions.dev: the first picture resolves out of a soft blur. */
+@media (prefers-reduced-motion: no-preference) {
+  .view canvas {
+    transition: opacity var(--motion-slow) ease-in-out, filter var(--motion-slow) ease-in-out;
+  }
+
+  @starting-style {
+    .view canvas {
+      opacity: 0;
+      filter: blur(var(--motion-blur));
+    }
+  }
 }
 
 .view canvas:active {
   cursor: grabbing;
 }
 
-.view-reset {
+.view canvas:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Laid over the 3D view. Only the buttons catch the pointer; the gaps let it through. */
+.view-tools {
   position: absolute;
   z-index: 1;
   inset-block-start: var(--spacing-3);
+  inset-inline: var(--spacing-3);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-2);
+  pointer-events: none;
+}
+
+.view-tools > * {
+  pointer-events: auto;
+}
+
+.view-tools > div {
+  background: var(--color-background-surface);
+  border-radius: var(--radius-element);
+}
+
+/* The Tweakpane panel, in the colours and type of the page. */
+.look-panel {
+  --tp-base-background-color: var(--color-background-surface);
+  --tp-base-shadow-color: transparent;
+  --tp-base-font-family: var(--font-family-body);
+  --tp-base-border-radius: var(--radius-container);
+  --tp-blade-border-radius: var(--radius-element);
+  --tp-blade-value-width: 8.5rem;
+  --tp-container-unit-size: 1.75rem;
+  --tp-container-unit-spacing: var(--spacing-1);
+  --tp-container-horizontal-padding: var(--spacing-3);
+  --tp-container-vertical-padding: var(--spacing-3);
+  --tp-label-foreground-color: var(--color-text-secondary);
+  --tp-input-background-color: var(--color-background-muted);
+  --tp-input-background-color-hover: var(--color-border);
+  --tp-input-background-color-focus: var(--color-border);
+  --tp-input-background-color-active: var(--color-border);
+  --tp-input-foreground-color: var(--color-text-primary);
+  --tp-button-background-color: var(--color-background-muted);
+  --tp-button-background-color-hover: var(--color-border);
+  --tp-button-background-color-focus: var(--color-border);
+  --tp-button-background-color-active: var(--color-border-control);
+  --tp-button-foreground-color: var(--color-text-primary);
+
+  position: absolute;
+  z-index: 1;
+  inset-block-start: calc(var(--tools-height, 2.5rem) + var(--spacing-3) + var(--spacing-2));
   inset-inline-end: var(--spacing-3);
+  width: min(20rem, calc(100% - 2 * var(--spacing-3)));
+  max-height: calc(100% - var(--tools-height, 2.5rem) - 2 * var(--spacing-3) - var(--spacing-2));
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.look-panel .tp-rotv {
+  font-size: inherit;
+}
+
+/* Tweakpane is made for dark pages; these need an edge on a white one. */
+.look-panel .tp-ckbv_w {
+  box-shadow: inset 0 0 0 1px var(--color-border-control);
+}
+
+.look-panel .tp-sldv_k::after {
+  background: var(--color-accent);
+}
+
+.look-panel .tp-btnv {
+  margin-block-start: var(--spacing-3);
+}
+
+.look-panel :focus-visible {
+  outline: 2px solid var(--color-accent);
+}
+
+/* Panel reveal, from transitions.dev. */
+@media (prefers-reduced-motion: no-preference) {
+  .look-panel {
+    transition: opacity var(--motion-fast) var(--motion-ease), translate var(--motion-fast) var(--motion-ease);
+  }
+
+  @starting-style {
+    .look-panel {
+      opacity: 0;
+      translate: 0 calc(-1 * var(--motion-distance));
+    }
+  }
+
+  .view-tools button {
+    transition-property: scale, background-color, color;
+    transition-duration: var(--motion-quick);
+    transition-timing-function: var(--motion-ease);
+  }
+
+  .view-tools button:active {
+    scale: 0.96;
+  }
+}
+
+@media (pointer: coarse) {
+  .look-panel {
+    --tp-container-unit-size: 2.75rem;
+  }
+}
+
+/* The names over the systems in the view of the whole lab. The view moves them. */
+.tags {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.tag {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+}
+
+.tag > * {
+  translate: -50% -100%;
+  background: var(--color-background-surface);
+  pointer-events: auto;
+}
+
+.view-hint {
+  padding: var(--spacing-2) var(--spacing-4) 0;
+  border-block-start: 1px solid var(--color-border);
+}
+
+@media (hover: none) {
+  .needs-keys {
+    display: none;
+  }
 }
 
 .view-failed {
@@ -116,11 +295,13 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-2);
-  padding: var(--spacing-3) var(--spacing-4);
-  border-block-start: 1px solid var(--color-border);
+  padding: var(--spacing-2) var(--spacing-4) var(--spacing-3);
 }
 
 .clock {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-3);
   margin-inline-start: auto;
 }
 
@@ -159,6 +340,24 @@ body {
   padding: var(--spacing-4);
 }
 
+.score-plot {
+  display: block;
+  width: 100%;
+  height: 9rem;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--spacing-1) var(--spacing-3);
+  margin: 0;
+}
+
+.facts dd {
+  margin: 0;
+  text-align: end;
+}
+
 /* Keep every slider track the same length, whatever its value reads. */
 .controls .astryx-slider > span:last-child {
   min-width: 6.5rem;
@@ -167,11 +366,15 @@ body {
 
 @media (max-width: 60rem) {
   .workspace {
-    grid-template: 'stage' 26rem 'controls' auto 'traces' auto / minmax(0, 1fr);
+    grid-template: 'stage' 30rem 'controls' auto 'traces' auto / minmax(0, 1fr);
     height: auto;
   }
 
   .controls {
     overflow: visible;
+  }
+
+  .traces.is-paired {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

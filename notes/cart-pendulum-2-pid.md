@@ -114,7 +114,7 @@ Start the dashboard, choose **PID** under Control, and press Play.
 
 1. Tap an arrow key to push the cart. Watch the force plot: the controller answers at once.
 2. Set **Angle D** to 0. The pole swings wider and wider until it falls.
-3. Restore the gains, then set all three **Position** gains to 0 and push once. The pole stays up while the cart drifts away.
+3. Restore the settings, then set all three **Position** gains to 0 and push once. The pole stays up while the cart drifts away.
 4. Set **Angle P** below 7. It can no longer hold the pole up.
 
 ## Run it yourself
