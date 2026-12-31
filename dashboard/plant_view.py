@@ -4,13 +4,14 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from describe import Control, Controller, Task
+from describe import Control, Controller, Preset, Steering, Task
 
 import mujoco
 import numpy as np
 
 import control
 import learning
+from navigation import Navigator, steering_params
 
 SYSTEMS_FOLDER = Path(__file__).parents[1] / "systems"
 
@@ -32,6 +33,11 @@ class PlantView:
     params: list[Control]  # ids are the names in the plant's Params
     readings: list
     goals: list[Control] = []  # what the user may ask the controllers to aim for
+    steering: Steering | None = None  # for systems that a stick can drive
+    presets: list[Preset] = []  # sets of params to choose from
+    presets_name = ""
+    can_navigate = True  # steer around posts, for systems with steering
+    guesses: list[dict] = []  # weights that nobody has measured, for the page to list
     grab: tuple[str, ...]  # bodies that can be dragged with the mouse
     pose_joints: tuple[str, ...]  # joints that dragging moves while the run is paused
     grab_strength = 60.0  # N per m of pull on a grabbed body
@@ -87,12 +93,17 @@ class PlantView:
         """Change a setting of one of own_controllers."""
 
     def __init__(self):
+        self.navigator = None
+        if self.steering and self.can_navigate:
+            self.navigator = Navigator(self.steering.kind == "vehicle")
+        self.navigating = False
         self.plant = self.plant_class()
         self.true_plant = self.plant_class()  # with the user's physical settings
         self.values = {c.id: c.default for c in self.params}
         self.goal_values = {c.id: c.default for c in self.goals}
         self.noise = {c.id: c.default for c in self.sensors}
         self.filter_on = True
+        self.let_go()
         self._load()
 
     has_filter = True
@@ -125,10 +136,14 @@ class PlantView:
 
     @property
     def tasks(self) -> list[Task]:
-        return [
+        tasks = [
             Task(key, key.replace("-", " ").capitalize(), note)
             for key, note in self.plant.tasks.items()
         ]
+        if self.navigator:
+            sensor = "scanning IR" if self.navigator.vehicle else "360° LiDAR"
+            tasks.append(Task("navigate", "Navigate", f"Tune speed, clearance, braking and motion prediction with {sensor}."))
+        return tasks
 
     @property
     def controllers(self) -> list[Controller]:
@@ -138,6 +153,8 @@ class PlantView:
             Controller("mpc", "MPC", "Plans ahead at every step and keeps within these limits "
                        "when it can.", self.mpc_settings),
         ]  # fmt: skip
+        if self.navigator:
+            shared.append(Controller("navigate", "Navigate", "Steer around posts to a target with LQR balance.", []))
         learned = [
             Controller(f"learned-{task.id}", f"Learned: {task.name.lower()}",
                        "Follows the policy that you trained under Training. It keeps up with a "
@@ -147,6 +164,18 @@ class PlantView:
         return [*self.own_controllers(), *shared, *learned]
 
     def make_controller(self, name: str) -> control.Controller:
+        learned_navigation = name == "learned-navigate"
+        if name in ("navigate", "learned-navigate") and self.navigator:
+            from navigation import DEFAULT
+            params = DEFAULT.copy()
+            if name == "learned-navigate":
+                path = self.policy_path("navigate")
+                if not path.exists():
+                    raise ValueError("Train navigation first.")
+                with np.load(path) as policy:
+                    params = steering_params(policy["params"])
+            self.navigator.params = params
+            name = "lqr"
         if name.startswith("learned-"):
             path = self.policy_path(name.removeprefix("learned-"))
             if not path.exists():
@@ -159,6 +188,8 @@ class PlantView:
             law = control.Mpc(self.plant)
         else:
             law = self.make_law(name)
+        if learned_navigation:
+            law.course_saved = path.stat().st_mtime_ns
         return control.Controller(self.plant, law, self._estimator())
 
     def _estimator(self):
@@ -199,10 +230,44 @@ class PlantView:
 
     twins: dict[int, tuple[int, ...]] = {}  # numbers in the state that share a slider, like x and y
 
+    # Driving with a stick. The stick asks for speeds; the goal moves along with them.
+
+    def let_go(self) -> None:
+        """Forget where the stick has taken the goal."""
+        self.stick = np.zeros(2)  # right and forward, from -1 to 1
+        self._gone = np.zeros(2)  # how far the goal has been moved
+        self._going = np.zeros(2)  # and how fast it moves now
+
+    def aim(self) -> np.ndarray:
+        """The state to aim for in this control step."""
+        if self.navigating:
+            self.navigator.update(self)
+            goal = np.zeros(len(self.plant.states))
+        else:
+            goal = self.goal(self.data.time, self.goal_values)
+        steering = self.steering
+        if steering is None:
+            return goal
+        change = np.array(steering.pick_up) * self.control_period
+        wanted = self.stick * steering.most
+        self._going += np.clip(wanted - self._going, -change, change)
+        self._gone += self._going * self.control_period
+        places, speeds = list(steering.places), list(steering.speeds)
+        if self._going.any():
+            # Something may hold the system back. Do not let the goal run away from it.
+            state = self.true_plant.read(self.model, self.data)
+            ahead = goal.copy()
+            ahead[places] += self._gone
+            ahead = self.plant.wrap(ahead - state)[places]
+            self._gone -= ahead - np.clip(ahead, -np.array(steering.leash), steering.leash)
+        goal[places] += self._gone
+        goal[speeds] += self._going
+        return goal
+
     def control(self, controller, rng) -> np.ndarray:
         measured = self.true_plant.measure(self.model, self.data)
         measured = measured + self.noise["level"] * self.plant.noise * rng.standard_normal(len(measured))
-        return controller.act(measured, self.goal(self.data.time, self.goal_values))
+        return controller.act(measured, self.aim())
 
     def mode(self, controller) -> str:
         """What the controller is doing, in a few words, or nothing."""
@@ -211,6 +276,13 @@ class PlantView:
 
     def refresh_policy(self, controller) -> None:
         """Pick up a better policy from a training run that is still going."""
+        if hasattr(controller.law, "course_saved"):
+            path = self.policy_path("navigate")
+            if path.exists() and path.stat().st_mtime_ns != controller.law.course_saved:
+                with np.load(path) as saved:
+                    self.navigator.params = steering_params(saved["params"])
+                controller.law.course_saved = path.stat().st_mtime_ns
+            return
         path = getattr(controller.law, "path", None)
         if path and path.exists() and path.stat().st_mtime != controller.law.saved:
             controller.law.saved = path.stat().st_mtime

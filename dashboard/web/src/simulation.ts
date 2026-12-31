@@ -11,6 +11,10 @@ export type Reading = {
   id: string; label: string; min: number; max: number; decimals: number; unit: string; geom: string;
 };
 export type Controller = {id: string; name: string; note: string; settings: Control[]};
+/** Physical settings that belong together, such as one kind of ball. */
+export type Preset = {name: string; values: Record<string, number>};
+/** Weights that nobody has measured, in kg. */
+export type Guess = {part: string; low: number; middle: number; high: number; count: number};
 export type Task = {id: string; name: string; note: string};
 export type Scene = {
   id: string; environment: 'bench' | 'floor';
@@ -18,6 +22,9 @@ export type Scene = {
   follow: boolean;
   view: {centre: Vector; width: number; height: number};
   drives: Drive[]; goals: Control[]; controllers: Controller[]; start: Control[]; sensors: Control[];
+  /** How a stick drives it: like a car, or any way over the floor. Null when it cannot be driven. */
+  steering: 'vehicle' | 'floor' | null;
+  presets: Preset[]; presetsName: string; canNavigate: boolean; guesses: Guess[];
   hasFilter: boolean; params: Control[]; readings: Reading[]; tasks: Task[]; speeds: number[];
   /** Which of frame.geoms can be dragged. */
   grabbable: number[];
@@ -26,12 +33,17 @@ export type Geom = {
   name: string; shape: string; size: Vector; rgba: [number, number, number, number]; pos: Vector;
   quat: [number, number, number, number];
 };
+export type Point = [number, number];
 export type Frame = {
+  navigation?: {scenario: 'static' | 'crossing' | 'sudden'; triggered: boolean; goal: Point; posts: Point[]; radius: number; origin: Point; points: Point[];
+    nearest: number; reach: number; distance: number; status: string};
+  attempt?: {episode: number; failures: number; best: number; failed: boolean; timeout: boolean};
   time: number; running: boolean; readings: Record<string, number>; height: number;
   drives: Record<string, number>; anchors: Record<string, {pos: Vector; axis: Vector}>;
   centre: Vector; grab: {from: Vector; to: Vector} | null; mode: string; geoms: Geom[];
 };
 export type Training = {
+  mode: 'live' | 'preview' | 'fast';
   state: 'idle' | 'running' | 'done' | 'stopped' | 'error';
   system: string | null; task: string | null; elapsed: number; minutes: number; steps: number;
   scores: number[]; survived: number; message: string;
@@ -48,6 +60,9 @@ export type State = {
   training: Training | null; policies: Policies;
 };
 
+export const watching = ({training, scene}: State) =>
+  training?.state === 'running' && training.system === scene?.id && training.mode !== 'fast';
+
 /** The carts on a rail only move left, right, up and down as seen from the front. */
 export const movesInOnePlane = (scene: Scene) => scene.environment === 'bench' && scene.id !== 'ball-and-plate';
 
@@ -62,6 +77,8 @@ export class Simulation {
   history: Sample[] = [];
   /** Where the pointer is across the plots, from 0 to 1, or null. */
   hover: number | null = null;
+  /** The direction from the system to the camera, in rad, for a stick that steers as seen on the screen. */
+  heading = -Math.PI / 2;
   state: State = {
     status: 'connecting', systems: [], scene: null, running: false, error: '', training: null, policies: {},
   };
@@ -145,6 +162,7 @@ export class Simulation {
   }
 
   private addFrame(frame: Frame) {
+    if (frame.attempt?.episode !== this.frame?.attempt?.episode || (frame.attempt && frame.mode !== this.frame?.mode)) this.history = [];
     const last = this.history.at(-1);
     if (last && frame.time < last.time) this.history = [];
     if (last && frame.time === last.time) this.history.pop();

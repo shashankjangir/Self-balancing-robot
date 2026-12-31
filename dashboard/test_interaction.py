@@ -178,3 +178,53 @@ def test_shared_lqr_can_replace_the_cart_lessons_lqr(session):
     import lqr
 
     np.testing.assert_allclose(Lqr(session.system.plant).gains[0], lqr.Lqr().gains, rtol=1e-6)
+
+def test_switch_modes_in_one_training_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(training.train, "policy_path", lambda system, task: tmp_path / "switch.npz")
+    run = training.Training()
+    monkeypatch.setattr(server, "training", run)
+
+    async def check():
+        async with server.start(0) as running:
+            port = running.sockets[0].getsockname()[1]
+            async with connect(f"ws://127.0.0.1:{port}/ws", origin="http://localhost:5173") as ws:
+                async def until(matches):
+                    deadline = time.monotonic() + 30
+                    while True:
+                        msg = json.loads(await asyncio.wait_for(ws.recv(), deadline - time.monotonic()))
+                        if msg["type"] == "frame":
+                            await ws.send('{"type":"seen"}')
+                        assert msg.get("state") != "error", msg
+                        if matches(msg):
+                            return msg
+
+                await ws.send('{"type":"open","system":"two-wheel-robot"}')
+                await until(lambda m: m.get("state") == "idle")
+                await ws.send('{"type":"train","task":"balance","mode":"fast","minutes":2}')
+                last = await until(lambda m: m.get("steps", 0) > 0)
+                worker = run._process.pid
+                await ws.send('{"type":"training-mode","mode":"invalid"}')
+                assert "Unknown" in (await until(lambda m: m["type"] == "error"))["message"]
+                episode = 0
+                for mode in ("live", "preview", "fast", "preview", "live", "fast"):
+                    await ws.send(json.dumps({"type": "training-mode", "mode": mode}))
+                    current = await until(lambda m: m["type"] == "training" and m["mode"] == mode)
+                    assert current["state"] == "running" and run._process.pid == worker
+                    assert current["steps"] >= last["steps"] and current["elapsed"] >= last["elapsed"]
+                    assert current["scores"][:len(last["scores"])] == last["scores"]
+                    frame = await until(lambda m: m["type"] == "frame")
+                    if mode == "fast":
+                        assert "attempt" not in frame
+                    else:
+                        assert frame["mode"] == mode and "attempt" in frame
+                        if mode == "live":
+                            assert frame["attempt"]["episode"] > episode
+                            episode = frame["attempt"]["episode"]
+                    last = await until(lambda m: m.get("steps", 0) > current["steps"])
+                await ws.send('{"type":"stop-training"}')
+                await until(lambda m: m.get("state") == "stopped")
+
+    try:
+        asyncio.run(check())
+    finally:
+        run.close()

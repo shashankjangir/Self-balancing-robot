@@ -20,6 +20,7 @@ const clock = (seconds: number) =>
 function ScoreCurve({training}: {training: Training}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const {scores, elapsed} = training;
+  const course = training.task === 'navigate';
 
   useEffect(() => {
     const element = canvas.current!;
@@ -54,11 +55,11 @@ function ScoreCurve({training}: {training: Training}) {
       }
       context.textBaseline = 'alphabetic';
       context.textAlign = 'left';
-      context.fillText('0:00', left, height - 4);
+      context.fillText(course ? '1' : '0:00', left, height - 4);
       context.textAlign = 'center';
-      context.fillText('Practice time', (left + width) / 2, height - 4);
+      context.fillText(course ? 'Course attempts' : 'Practice time', (left + width) / 2, height - 4);
       context.textAlign = 'right';
-      context.fillText(clock(elapsed), width, height - 4);
+      context.fillText(course ? String(scores.length) : clock(elapsed), width, height - 4);
 
       if (!scores.length) return;
       context.strokeStyle = context.fillStyle = token('--part-drive');
@@ -75,12 +76,12 @@ function ScoreCurve({training}: {training: Training}) {
     const sizer = new ResizeObserver(draw);
     sizer.observe(element);
     return () => sizer.disconnect();
-  }, [scores, elapsed]);
+  }, [scores, elapsed, course]);
 
   const latest = scores.at(-1);
   return (
     <VStack gap={1}>
-      <Text type="label">Average reward, from 0 to 1</Text>
+      <Text type="label">{course ? 'Course score, from 0 to 1' : 'Average reward, from 0 to 1'}</Text>
       <canvas
         ref={canvas} className="score-plot" role="img"
         aria-label={`Plot of the average reward. The latest is ${latest?.toFixed(2) ?? 'not known yet'}.`}
@@ -91,7 +92,7 @@ function ScoreCurve({training}: {training: Training}) {
 
 function Progress({training, title}: {training: Training; title: string}) {
   // The first test comes with the first score. Later tests are about 10 s apart.
-  const isTested = training.scores.length > 0;
+  const isTested = training.scores.length >= (training.task === 'navigate' ? 3 : 1);
   return (
     <VStack gap={3}>
       <div aria-live="polite">
@@ -106,7 +107,7 @@ function Progress({training, title}: {training: Training; title: string}) {
         <dd><Text hasTabularNumbers>{`${clock(training.elapsed)} of ${clock(training.minutes * 60)}`}</Text></dd>
         <dt><Text type="label">Practice steps</Text></dt>
         <dd><Text hasTabularNumbers>{count(training.steps)}</Text></dd>
-        <dt><Text type="label">Lasts 10 s, last test</Text></dt>
+        <dt><Text type="label">{training.task === 'navigate' ? 'Latest baseline success' : 'Lasts 10 s, last test'}</Text></dt>
         <dd><Text hasTabularNumbers>{isTested ? `${percent(training.survived)} of tries` : 'not tested yet'}</Text></dd>
       </dl>
       <ScoreCurve training={training} />
@@ -124,6 +125,7 @@ export function TrainingPanel({sim, scene, state, isDisabled, onWatch}: {
 }) {
   const {training, policies, systems} = state;
   const [task, setTask] = useState(scene.tasks[0].id);
+  const [mode, setMode] = useState('live');
   const [minutes, setMinutes] = useState(MINUTES.default);
   const isRunning = training?.state === 'running';
   const isElsewhere = training !== null && training.system !== scene.id;
@@ -134,19 +136,33 @@ export function TrainingPanel({sim, scene, state, isDisabled, onWatch}: {
     <>
       <VStack gap={3}>
         <Heading level={2}>Train a policy</Heading>
-        <Text type="supporting">
-          Training runs on this computer's processor in the background, and you can stop it at any time and
-          keep the best policy of the run.
-        </Text>
+        {isRunning && !isElsewhere && (
+          <Text type="supporting">Switch modes anytime. Training continues from the same step.</Text>
+        )}
+        <RadioList label="Training mode" value={isRunning && !isElsewhere ? training.mode : mode}
+          onChange={next => {
+            setMode(next);
+            if (isRunning && !isElsewhere) sim.send({type: 'training-mode', mode: next});
+          }} isDisabled={isDisabled || (isRunning && isElsewhere)}>
+          <RadioListItem value="live" label="Live Training"
+            description={task === 'navigate' ? 'Watch the actual MuJoCo course trials.' : 'Follow one real training copy at 1×. Motion pauses during learning and tests.'} />
+          <RadioListItem value="fast" label="Fast Training"
+            description="Train at maximum speed in the background. Keep using the simulator." />
+          <RadioListItem value="preview" label="Live Preview"
+            description="Watch a separate trial with the latest policy, refreshed about every 3 seconds." />
+        </RadioList>
         <RadioList
           label="What to learn" value={task} onChange={setTask} isDisabled={isDisabled || isRunning}>
           {scene.tasks.map(t => <RadioListItem key={t.id} value={t.id} label={t.name} description={t.note} />)}
         </RadioList>
+        {task === 'navigate' && (
+          <Text type="supporting">Each set mixes fixed posts, a moving obstacle and a sudden obstacle in random order. Targets and post counts vary each attempt. The first three attempts establish a baseline.</Text>
+        )}
         <ControlSlider
           control={MINUTES} value={minutes} isDisabled={isDisabled || isRunning} onChange={setMinutes}
         />
         {policies[task] && !isRunning && (
-          <Text type="supporting">A new run starts from nothing, and replaces the saved policy only if it does better.</Text>
+          <Text type="supporting">{task === 'navigate' ? 'Search continues from the best saved steering parameters.' : 'A new run starts from nothing, and replaces the saved policy only if it does better.'}</Text>
         )}
         {isRunning ? (
           <Button
@@ -156,7 +172,7 @@ export function TrainingPanel({sim, scene, state, isDisabled, onWatch}: {
         ) : (
           <Button
             label="Start training" variant="primary" width="100%" isDisabled={isDisabled}
-            onClick={() => sim.send({type: 'train', task, minutes})}
+            onClick={() => sim.send({type: 'train', task, minutes, mode})}
           />
         )}
         {isRunning && isElsewhere && (
@@ -180,13 +196,14 @@ export function TrainingPanel({sim, scene, state, isDisabled, onWatch}: {
                 <Text type="label">{name}</Text>
                 <Text type="supporting">
                   {policy
-                    ? `Lasts 10 s in ${percent(policy.survived)} of test tries. ${count(policy.steps)} steps.`
+                    ? id === 'navigate' ? `Reached ${percent(policy.survived)} of goals in the saved set. ${count(policy.steps)} steps.`
+                    : `Lasts 10 s in ${percent(policy.survived)} of test tries. ${count(policy.steps)} steps.`
                     : 'Not trained yet'}
                 </Text>
               </VStack>
               {policy && (
                 <Button
-                  size="sm" label="Watch it" aria-label={`Watch it: ${name}`} isDisabled={isDisabled}
+                  size="sm" label="Watch it" aria-label={`Watch it: ${name}`} isDisabled={isDisabled || isRunning}
                   onClick={() => onWatch(id)}
                 />
               )}

@@ -1,0 +1,159 @@
+.sily {
+  width: min(1150px, 95vw);
+  margin: 24px auto;
+  padding: clamp(14px, 3vw, 36px);
+  background: #fff;
+  color: #183337;
+  border-radius: 20px;
+  border: 1px solid #dae5e5;
+  font: 15px/1.5 system-ui;
+  box-sizing: border-box;
+}
+.sily header,
+.sily nav,
+.sily footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sily header {
+  background: #083f44;
+  color: white;
+  border-radius: 14px;
+  padding: 22px;
+  gap: 5%;
+}
+.sily header div:first-child {
+  margin-right: auto;
+}
+.sily small {
+  color: #f6ba88;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-weight: 650;
+}
+.sily h2,
+.sily strong {
+  display: block;
+  margin: 0;
+  font-size: clamp(20px, 3vw, 30px);
+  font-weight: 600;
+}
+.sily p,
+.sily aside {
+  margin: 18px 0;
+}
+.sily button,
+.sily select,
+.sily input {
+  border: 1px solid #c7d7db;
+  border-radius: 8px;
+  background: #fff;
+  padding: 9px;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+.sily button {
+  cursor: pointer;
+  padding: 8px 14px;
+}
+.sily button:hover,
+.sily button[aria-pressed='true'] {
+  background: #00696d;
+  color: white;
+}
+.sily input,
+.sily select {
+  width: 100%;
+  box-sizing: border-box;
+}
+.sily input:disabled {
+  background: #edf2f3;
+  border-color: transparent;
+}
+.sily aside {
+  background: #fdf4ea;
+  padding: 12px 16px;
+  border-radius: 8px;
+}
+.sily a {
+  color: #006364;
+  text-decoration: underline;
+}
+.sily-table {
+  overflow: auto;
+  margin: 18px 0;
+}
+.sily table {
+  width: 100%;
+  min-width: 785px;
+  text-align: left;
+  border-collapse: collapse;
+}
+.sily td,
+.sily th {
+  padding: 10px 6px;
+  border-bottom: 1px solid #dce5e7;
+}
+.sily th,
+.sily footer span {
+  font-size: 13px;
+  color: #50696f;
+}
+.sily th:nth-child(2) {
+  width: 185px;
+}
+.sily th:nth-child(3) {
+  width: 30%;
+}
+.sily th:nth-child(4) {
+  width: 72px;
+}
+.sily th:last-child {
+  width: 134px;
+}
+.sily footer span {
+  margin-left: auto;
+}
+.sily.is-guesses table {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.sily.is-guesses :is(th, td) {
+  width: auto;
+}
+.sily.is-guesses tfoot {
+  font-weight: 600;
+}
+.sily-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  background: #fdf4ea;
+  color: #183337;
+  font: 14px/1.4 system-ui;
+}
+.sily-bar p {
+  margin: 0;
+}
+.page {
+  height: 100%;
+}
+.page.has-bar {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.page.has-bar > .workspace {
+  width: 100%;
+  box-sizing: border-box;
+}
+.page.has-bar > .sily {
+  align-self: start;
+}
+.sily h2 {
+  color: inherit;
+}

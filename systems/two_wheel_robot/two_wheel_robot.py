@@ -35,6 +35,8 @@ ROTOR_INERTIA = 5e-7  # kg m^2. An assumption: the maker does not publish it.
 
 @dataclass(frozen=True)
 class Params:
+    radius: float = RADIUS  # m, of a wheel
+    track: float = TRACK  # m between the wheels
     body_mass: float = 0.9  # kg, everything except the wheels
     com_height: float = 0.08  # m, the body's centre of mass above the axle
     wheel_mass: float = 0.05  # kg each
@@ -57,7 +59,7 @@ class Params:
     @property
     def wheel_inertia(self):
         """Of one wheel (about its axle, across it), like a solid disc."""
-        return self.wheel_mass * RADIUS**2 / 2, self.wheel_mass * RADIUS**2 / 4
+        return self.wheel_mass * self.radius**2 / 2, self.wheel_mass * self.radius**2 / 4
 
     @property
     def torque_per_volt(self):
@@ -107,19 +109,19 @@ class TwoWheelRobot(Plant):
         forward, turn = inputs
         left = np.clip(forward - turn, -p.battery, p.battery)
         right = np.clip(forward + turn, -p.battery, p.battery)
-        half = TRACK / 2
+        half = p.track / 2
 
         # Both motors together. Back EMF depends on how fast the wheels turn relative to the body.
         k, e, rotors = p.torque_per_volt, p.torque_per_speed, 2 * p.armature
-        torque = k * (left + right) - 2 * e * (speed / RADIUS - pitch_rate)
+        torque = k * (left + right) - 2 * e * (speed / p.radius - pitch_rate)
         spin, across = p.wheel_inertia
         ml = p.body_mass * p.com_height
 
         # The two planar equations, as mass matrix @ accelerations = forces.
-        rolling = p.body_mass + 2 * p.wheel_mass + (2 * spin + rotors) / RADIUS**2
-        coupling = ml * np.cos(pitch) - rotors / RADIUS
+        rolling = p.body_mass + 2 * p.wheel_mass + (2 * spin + rotors) / p.radius**2
+        coupling = ml * np.cos(pitch) - rotors / p.radius
         tipping = p.body_inertia[1] + ml * p.com_height + rotors
-        on_wheels = torque / RADIUS + ml * np.sin(pitch) * pitch_rate**2
+        on_wheels = torque / p.radius + ml * np.sin(pitch) * pitch_rate**2
         on_body = ml * G * np.sin(pitch) - torque
         determinant = rolling * tipping - coupling**2
         speed_dot = (tipping * on_wheels - coupling * on_body) / determinant
@@ -127,15 +129,15 @@ class TwoWheelRobot(Plant):
 
         # Turning, as if the body were upright.
         turning = p.body_inertia[2] + 2 * (across + p.wheel_mass * half**2)
-        turning += 2 * (spin + p.armature) * (half / RADIUS) ** 2
-        twist = (k * (right - left) - 2 * e * yaw_rate * half / RADIUS) * half / RADIUS
+        turning += 2 * (spin + p.armature) * (half / p.radius) ** 2
+        twist = (k * (right - left) - 2 * e * yaw_rate * half / p.radius) * half / p.radius
         return np.stack([speed, pitch_rate, yaw_rate, speed_dot, pitch_dot2, twist / turning])
 
     def xml(self):
         p = self.params
         ix, iy, iz = p.body_inertia
         spin, across = p.wheel_inertia
-        half, h = TRACK / 2, p.com_height
+        half, h = p.track / 2, p.com_height
         # Drawn parts have no mass and touch nothing. `floor` parts below do the touching.
         dark, plate, copper = "0.16 0.18 0.21 1", "0.12 0.44 0.82 1", "0.85 0.33 0.12 1"
         posts = "".join(
@@ -148,8 +150,8 @@ class TwoWheelRobot(Plant):
       <body name="{side}_wheel" pos="0 {y} 0">
         <joint name="{side}_wheel" axis="0 1 0" armature="{p.armature}" frictionloss="{p.dry_friction}"/>
         <inertial pos="0 0 0" mass="{p.wheel_mass}" diaginertia="{across} {spin} {across}"/>
-        <geom name="{side}_contact" type="ellipsoid" size="{RADIUS} {RADIUS} 0.012" zaxis="0 1 0" rgba="0 0 0 0"/>
-        <geom name="{side}_tyre" class="drawn" type="cylinder" size="{RADIUS} 0.012" zaxis="0 1 0" rgba="{dark}"/>
+        <geom name="{side}_contact" type="ellipsoid" size="{p.radius} {p.radius} 0.012" zaxis="0 1 0" rgba="0 0 0 0"/>
+        <geom name="{side}_tyre" class="drawn" type="cylinder" size="{p.radius} 0.012" zaxis="0 1 0" rgba="{dark}"/>
         <geom name="{side}_hub" class="drawn" type="cylinder" size="0.022 0.0128" zaxis="0 1 0" rgba="0.9 0.91 0.93 1"/>
         <geom name="{side}_spoke" class="drawn" type="box" size="0.0205 0.0134 0.003" rgba="{copper}"/>
         <geom name="{side}_spoke_2" class="drawn" type="box" size="0.003 0.0134 0.0205" rgba="{copper}"/>
@@ -175,7 +177,7 @@ class TwoWheelRobot(Plant):
   <worldbody>
     <light pos="-0.5 -1 2" dir="0.2 0.4 -1" directional="true" diffuse="0.5 0.5 0.5"/>
     <geom name="floor" type="plane" size="10 10 0.1" material="tiles"/>
-    <body name="body" pos="0 0 {RADIUS}">
+    <body name="body" pos="0 0 {p.radius}">
       <freejoint name="body"/>
       <camera name="side" mode="track" pos="0.25 -0.75 0.2" xyaxes="0.95 0.316 0 -0.06 0.18 0.98" fovy="28"/>
       <inertial pos="0 0 {h}" mass="{p.body_mass}" diaginertia="{ix} {iy} {iz}"/>
@@ -213,34 +215,36 @@ class TwoWheelRobot(Plant):
         data.ctrl[:] = forward - turn, forward + turn  # MuJoCo clips each to the battery
 
     def read(self, model, data):
+        p = self.params
         # qpos: position (3), rotation (4), left and right wheel. qvel: the same with rotation (3).
         r = np.zeros(9)
         mujoco.mju_quat2Mat(r, data.qpos[3:7])
         pitch = np.arctan2(-r[6], r[8])
         yaw = np.arctan2(-r[1], r[4])  # which way the axle points
         turn_rate = r[6:] @ data.qvel[3:6]
-        distance = RADIUS * (data.qpos[7:].mean() + pitch)
-        speed = RADIUS * (data.qvel[6:].mean() + data.qvel[4])
+        distance = p.radius * (data.qpos[7:].mean() + pitch)
+        speed = p.radius * (data.qvel[6:].mean() + data.qvel[4])
         return np.array([distance, pitch, yaw, speed, data.qvel[4], turn_rate])
 
     def write(self, model, data, state):
+        p = self.params
         distance, pitch, yaw, speed, pitch_rate, yaw_rate = state
         heading = np.array([np.cos(yaw), np.sin(yaw), 0])
-        data.qpos[:3] = distance * heading + [0, 0, RADIUS]
+        data.qpos[:3] = distance * heading + [0, 0, p.radius]
         turned = np.array([np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)])
         leaned = np.array([np.cos(pitch / 2), 0, np.sin(pitch / 2), 0])
         mujoco.mju_mulQuat(data.qpos[3:7], turned, leaned)
-        sides = np.array([-1, 1]) * TRACK / 2 / RADIUS
-        data.qpos[7:] = distance / RADIUS - pitch + sides * yaw
+        sides = np.array([-1, 1]) * p.track / 2 / p.radius
+        data.qpos[7:] = distance / p.radius - pitch + sides * yaw
         data.qvel[:3] = speed * heading
         data.qvel[3:6] = -np.sin(pitch) * yaw_rate, pitch_rate, np.cos(pitch) * yaw_rate
-        data.qvel[6:] = speed / RADIUS - pitch_rate + sides * yaw_rate
+        data.qvel[6:] = speed / p.radius - pitch_rate + sides * yaw_rate
 
     def measure(self, model, data):
         p = self.params
         state = self.read(model, data)
-        encoder = RADIUS * data.qpos[7:].mean()
-        yaw = RADIUS * (data.qpos[8] - data.qpos[7]) / TRACK
+        encoder = p.radius * data.qpos[7:].mean()
+        yaw = p.radius * (data.qpos[8] - data.qpos[7]) / p.track
         forwards, _, up = data.sensordata[:3]
         fooled = np.arctan2(-forwards, up) - state[1]
         fooled = (fooled + np.pi) % (2 * np.pi) - np.pi
@@ -271,14 +275,14 @@ class Complementary:
     def update(self, measured, _inputs):
         _, yaw, pitch, rate, encoder = measured
         if self.estimate is None:
-            self.estimate = np.array([encoder + RADIUS * pitch, pitch, yaw, 0, rate, 0])
+            self.estimate = np.array([encoder + self.plant.params.radius * pitch, pitch, yaw, 0, rate, 0])
             return self.estimate
         last, dt = self.estimate, self.plant.period
         keep = self.seconds / (self.seconds + dt)
         turned = last[1] + rate * dt
         off = (pitch - turned + np.pi) % (2 * np.pi) - np.pi
         lean = turned + (1 - keep) * off
-        distance = encoder + RADIUS * lean
+        distance = encoder + self.plant.params.radius * lean
         share = dt / (self.SPEED_TIME + dt)
         speed = last[3] + share * ((distance - last[0]) / dt - last[3])
         yaw_rate = last[5] + share * ((yaw - last[2]) / dt - last[5])

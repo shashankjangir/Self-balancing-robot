@@ -65,7 +65,22 @@ def start_training(session, message):
         raise ValueError("Unknown training task.")
     if type(minutes) not in (int, float) or not 0 < minutes <= 240:
         raise ValueError("The training time must be between 0 and 240 minutes.")
-    training.start(session.id, task, minutes)
+    training.start(session.id, task, minutes, message.get("mode", "fast"))
+    # Drain the worker even if all tabs close during a run.
+    if getattr(training, "reader", None):
+        training.reader.cancel()
+    training.reader = asyncio.create_task(read_training(training))
+
+
+async def read_training(run):
+    while run.running:
+        run.poll()
+        await asyncio.sleep(FRAME_PAUSE if run.progress["mode"] != "fast" else 0.1)
+
+
+def watching(session):
+    return (training.running and training.progress["system"] == session.id
+            and training.progress["mode"] != "fast")
 
 
 async def talk(websocket):
@@ -96,9 +111,11 @@ async def talk(websocket):
                     await send(session.describe())
                 elif kind == "train" and session is not None:
                     start_training(session, message)
+                elif kind == "training-mode" and session is not None:
+                    training.switch(session.id, message.get("mode"))
                 elif kind == "stop-training":
                     training.stop()
-                elif session is not None:
+                elif session is not None and not watching(session):
                     session.handle(message)
                 changed = True
             except (ValueError, TypeError) as error:
@@ -121,15 +138,29 @@ async def talk(websocket):
     async def stream():
         nonlocal changed, unseen
         checked = 0.0
+        viewer = shown = None
         last = time.perf_counter()
         while True:
             await asyncio.sleep(FRAME_PAUSE)
             now = time.perf_counter()
             elapsed, last = now - last, now
-            if session is not None and (told is None or now - checked > 0.25):
+            if session is not None and (told is None or told[0] != training.version or now - checked > 0.25):
                 checked = now
-                training.poll()
                 await tell_training()
+            if session is not None and watching(session):
+                if viewer is None or viewer.id != session.id:
+                    viewer = Session(session.id)
+                    shown = None
+                if not unseen and training.sample is not None and shown is not training.sample:
+                    shown = training.sample
+                    unseen = True
+                    frame = viewer.training_frame(shown, training.progress["mode"])
+                    frame["attempt"]["serverDelayMs"] = round((time.perf_counter() - shown["sent"]) * 1000, 1)
+                    await send(frame)
+                continue
+            if viewer is not None:
+                viewer = shown = None
+                changed = True
             if session is None or not (session.running or changed):
                 continue
             try:

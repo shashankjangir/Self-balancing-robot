@@ -283,6 +283,31 @@ body {
   }
 }
 
+/* A stick to drive with. Its knob is a third of its width, so it can move by its own size. */
+.stick {
+  display: grid;
+  place-items: center;
+  width: 9rem;
+  aspect-ratio: 1;
+  margin-inline: auto;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-full);
+  background: var(--color-background-muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.stick:active {
+  cursor: grabbing;
+}
+
+.stick-knob {
+  width: 33.333%;
+  aspect-ratio: 1;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+}
+
 .view-failed {
   display: grid;
   place-items: center;
@@ -378,3 +403,8 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.course { display: grid; gap: var(--spacing-2); }
+.course > div { display: flex; gap: var(--spacing-2); }
+.course svg { width: 100%; max-width: 22rem; background: #f7fafc; cursor: crosshair; border-radius: 8px; }
+.course label { display: grid; gap: 6px; font-weight: 500; }
+.course select { font: inherit; color: inherit; border: 1px solid #bccad6; border-radius: 7px; background: white; padding: 8px; }

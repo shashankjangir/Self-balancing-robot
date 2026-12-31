@@ -180,10 +180,20 @@ export function createView(element: HTMLElement, sim: Simulation, systems: Syste
     const isBehind = rig.update(elapsed, !held);
     if (held?.isNew) sendDrag();
     camera.updateMatrixWorld();
+    sim.heading = Math.atan2(camera.position.y - orbit.target.y, camera.position.x - orbit.target.x);
     light3d();
-    renderer.shadowMap.needsUpdate = true;
-    mirror();
-    effects.draw();
+    // Keep the training feed responsive even on integrated graphics.
+    const live = Boolean(active.frame.attempt || active.frame.navigation);
+    renderer.shadowMap.enabled = !live;
+    renderer.shadowMap.needsUpdate = !live;
+    if (live) {
+      mirrors.forEach(m => (m.mesh.visible = false));
+      renderer.setRenderTarget(null);
+      renderer.render(world, camera);
+    } else {
+      mirror();
+      effects.draw();
+    }
     tag();
     if (isBehind) invalidate();
   };
@@ -336,7 +346,7 @@ export function createView(element: HTMLElement, sim: Simulation, systems: Syste
   /** The part under the pointer. Near misses count too, because poles are thin and fingers are not. */
   const find = (event: PointerEvent) => {
     // While apart the parts are not where the simulation has them, and from far away they are too small.
-    if (isLab || active.apart.amount) return null;
+    if (active.frame.attempt || isLab || active.apart.amount) return null;
     const {parts, scene} = active;
     const meshes = scene.grabbable.flatMap(i => (parts[i]?.mesh.visible ? [parts[i].mesh] : []));
     const slack = event.pointerType === 'touch' ? 16 : 5;
@@ -514,6 +524,10 @@ export function createView(element: HTMLElement, sim: Simulation, systems: Syste
       ink.dispose();
       stations.forEach(one => one.particles.dispose());
       world.traverse(thing => {
+        if (thing instanceof THREE.LineSegments) {
+          thing.geometry.dispose();
+          thing.material.dispose();
+        }
         if (!(thing instanceof THREE.Mesh)) return;
         thing.geometry.dispose();
         thing.material.map?.dispose();

@@ -24,6 +24,7 @@ The eight lessons are the same for every system: model, PID, LQR, Kalman filter,
 systems/<system>/   One folder per system: model, controllers, lessons, tests, results
 common/             LQR, Kalman filter, MPC, motion planner and trainer used by the systems
 controller/         C++ controller for the two-wheel robot
+firmware/           ESP32 radio link between the laptop and the robots, not tried on boards yet
 dashboard/          Python WebSocket/HTTP server and simulation wrapper
 dashboard/web/      React + Vite + Three.js + Astryx frontend
 notes/              Lesson write-ups and derivations
@@ -61,12 +62,23 @@ Start the server (opens at <http://localhost:8000>, bound to localhost only):
 On the dashboard you can:
 
 - **Drag** any moving part with the mouse. While running this pulls on it; while paused it places it.
-- **Walk through the lab**: all five systems stand in one room. A tab takes you to its system; **Whole lab** shows them all, and a click on one takes you there. Only the system you are at is simulated.
+- **Walk through the lab**: all five systems and SILy stand in one room. A tab takes you to its system; **Whole lab** shows them all, and a click on one takes you there. Only the system you are at is simulated.
+- **Drive** the two-wheel robot and the ballbot with a gamepad connected to the computer, the stick on the screen or the keys W, A, S and D. Press **Balance it and start** first.
+- **Put the ballbot on another ball** under Setup, from a small football to a 5 kg medicine ball.
+- **Try SILy**, the planned big robot, as a rough model. Every weight, size and motor figure in it is a guess; the SILy tab lists them. Under Setup, choose the light, middle or heavy guess.
 - **Take apart** a system to see its parts, and change how it is drawn under Look: an ink drawing, the light, the path of the pole, ball or robot.
 - **Switch controllers** and change their settings, the sensor noise and the physical values.
-- **Train** a policy under Training, then watch it. It runs in the background and can be stopped at any time.
+- **Navigate** on either floor robot. In Control, tap the map to set a goal or use Edit obstacles to place and remove posts, including during a run. The Obstacle setup menu also offers a moving crossing or a sudden post ahead. Both temporarily hide your fixed posts. Choose a target at least 1.2 m away and press Start navigation to try one. Start navigation uses the saved policy if available, otherwise built-in steering. This button never starts training.
+- **Training → Navigate** searches cruise speed, clearance, braking and motion prediction parameters on randomly generated MuJoCo courses with LQR balance. Each attempt draws a new target 1.15–1.7 m from the start in any direction and places 1–7 posts. Each set shuffles three densities and three scenarios independently. Static courses reserve a clear two-leg path. The other two reserve space for a purple post that either crosses the route or appears ahead and stays there. The event waits for forward motion and enough clearance from the robot, goal and fixed posts. The controller estimates velocity from successive range scans every 40 ms and can yield, brake or steer around the obstacle. It receives no advance warning. The generator does not guarantee the robot can avoid every collision. The first set evaluates the starting policy, then the search alternates candidate sets and fresh baseline sets. It saves the initial policy if none exists and replaces it when a candidate beats the latest baseline. The manual map stays independent. Live Training shows the actual course at 40 ms decisions. Fast Training and Live Preview work as below, and you can switch among all three mid-run. Success requires staying within 7.5 cm of the goal for 12 decisions. The reported success rate covers one three-attempt set. It does not establish performance in arbitrary environments.
+- The ballbot uses simulated 360° LiDAR (2.5 m). The two-wheel robot uses a simulated scanning infrared range sensor (120° forward, 0.8 m). The planner uses ideal position, heading and range returns from circular map posts. It can get stuck in tight layouts or miss a sudden hazard. Contact counts as failure without simulating impact forces. Lab furniture is scenery.
+- **Train** a policy under Training, then watch it. Choose a mode before starting or switch modes during a run. The change takes effect at the next training decision, after any current update or test. The same trainer, optimizer, time limit and reward history continue. Live attempt counts advance even in the background. Preview has separate counters and pauses while hidden. Stop anytime to keep the best saved policy.
+  - **Live Training** (default) for balance and swing-up shows copy 1 of 256 directly from practice, including exploratory actions, failures and resets. Decisions run at 20 ms intervals, with pauses for updates and evaluation. Slower displays skip stale frames. The trainer resets at the failure threshold, so the robot may reset before hitting the ground.
+  - **Fast Training** keeps the simulator independent and trains without pacing or streaming poses.
+  - **Live Preview** runs a separate trial without exploration while training continues at unrestricted speed. It picks up the current network about every three seconds, even if it is worse than the saved best.
 
-Training also works without the dashboard:
+The two viewing modes temporarily replace the selected system’s simulator in all tabs. The clock, attempts, failures and best completed duration refer to the displayed copy only. The score graph covers the training batch. Training uses default physical parameters. Stopping before the first completed update may leave no new policy.
+
+The original balance and swing-up tasks also work without the dashboard. Navigation training is available in the dashboard.
 
 ```powershell
 .venv\Scripts\python systems\train.py cart-pendulum balance --minutes 10

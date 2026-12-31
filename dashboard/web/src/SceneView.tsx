@@ -39,8 +39,8 @@ function placeTags(tags: Map<string, HTMLElement>, places: Map<string, [number, 
 
 /** The lab in 3D, with all systems in it. Drag a part of the chosen one to push it, drag the background to
  *  look around. It stays when another system is chosen: the camera goes there. */
-export function SceneView({sim, scene, systems, onChoose}: {
-  sim: Simulation; scene: Scene; systems: System[]; onChoose: (system: string) => void;
+export function SceneView({sim, scene, systems, onChoose, observing}: {
+  observing: boolean; sim: Simulation; scene: Scene; systems: System[]; onChoose: (system: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<View | null>(null);
@@ -84,6 +84,19 @@ export function SceneView({sim, scene, systems, onChoose}: {
     view.current?.go(scene.id);
   }, [scene.id]);
 
+  useEffect(() => {
+    if (!observing) return;
+    const previous = look.plain;
+    look.plain = true;
+    setPlain(true);
+    showLook();
+    return () => {
+      look.plain = previous;
+      setPlain(previous);
+      showLook();
+    };
+  }, [observing, showLook]);
+
   if (state === 'failed') {
     return (
       <div className="view view-failed">
@@ -115,7 +128,7 @@ export function SceneView({sim, scene, systems, onChoose}: {
           </ButtonGroup>
           <div>
             <ToggleButton
-              size="sm" label="Take apart" isPressed={isApart}
+              size="sm" label="Take apart" isDisabled={observing} isPressed={isApart}
               onPressedChange={next => view.current?.takeApart(next)}
             />
           </div>
@@ -151,7 +164,7 @@ export function SceneView({sim, scene, systems, onChoose}: {
       </div>
       <div className="view-hint">
         <Text type="supporting">
-          {isLab ? 'Click a system to go to it.' : isApart ? 'Paused while apart. Press Play to put it together.' : (
+          {isLab ? 'Click a system to go to it.' : observing ? 'Drag the background to look around. Attempts reset automatically on failure or timeout.' : isApart ? 'Paused while apart. Press Play to put it together.' : (
             <>
               Drag a part to push it. Pause first to place it. Drag the background to look around.
               {!movesInOnePlane(scene) && <span className="needs-keys"> Hold Shift to drag it level.</span>}

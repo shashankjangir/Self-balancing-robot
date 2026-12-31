@@ -1,4 +1,4 @@
-"""The five balancing systems on the dashboard, and the simulation that one browser tab runs."""
+"""The five balancing systems and SILy on the dashboard, and the simulation that one browser tab runs."""
 
 import importlib
 import sys
@@ -215,13 +215,18 @@ SYSTEMS = {
     "ball-and-plate": ("Ball and plate", view_of("ball_and_plate")),
     "double-pendulum": ("Double pendulum", view_of("double_pendulum")),
     "ballbot": ("Ballbot", view_of("ballbot")),
+    "sily": ("SILy", view_of("sily")),
 }
+
+
+STICK = Control("stick", "The stick", -1, 1, 0.01, 0, "")
 
 
 class Session:
     """One running simulation, controlled by messages from one browser tab."""
 
     SPEEDS = (0.1, 0.25, 0.5, 1.0)
+    STICK_LIFE = 0.5  # s without news of the stick after which it counts as let go
 
     def __init__(self, system_id: str):
         self.id = system_id
@@ -235,6 +240,7 @@ class Session:
         self._none = np.zeros(len(self.system.plant.limits))
         self._auto = self._none  # the controller's push, held until its next step
         self._owed = 0.0  # simulated seconds not yet stepped
+        self._stick_age = 0.0  # s since the last news of the stick
         self._grab = None  # (body, the point held in the body's own coordinates, where to pull it)
         self.reset()
 
@@ -243,6 +249,10 @@ class Session:
         self._owed = 0.0
         mujoco.mj_resetData(self.system.model, self.system.data)
         self.system.set_state(self.start)
+        self.system.let_go()
+        if self.system.navigating:
+            self.system.navigator.reset()
+            self.system._gone[:] = self.system.true_plant.read(self.system.model, self.system.data)[list(self.system.steering.places)]
         self._auto = self._none
         self._rng = np.random.default_rng(0)  # the same noise in every run, so runs compare
         if self.controller:
@@ -260,6 +270,9 @@ class Session:
         """Simulate the time that passed, at the chosen speed."""
         if not self.running:
             return
+        self._stick_age += wall_seconds
+        if not self.system.navigating and self._stick_age > self.STICK_LIFE:
+            self.system.stick = np.zeros(2)
         # After a stall, skip the lost time instead of racing to catch up.
         self._owed += min(wall_seconds, 0.1) * self.speed
         steps = int(self._owed / self.system.model.opt.timestep)
@@ -374,19 +387,38 @@ class Session:
             case {"type": "release"}:
                 self._grab = None
                 self.system.data.qfrc_applied[:] = 0
+            case {"type": "course", "goal": goal, "posts": posts} if self.system.navigator:
+                self.system.navigator.configure(goal, posts, message.get("scenario", "static"))
             case {"type": "controller", "id": None}:
+                if self.system.navigating:
+                    self.system.let_go()
+                    self.system.navigating = False
                 self.controller, self.settings, self._auto = None, [], self._none
                 self._refresh()
             case {"type": "controller", "id": name}:
                 chosen = self._find(self.system.controllers, name)
                 self.controller = self.system.make_controller(chosen.id)
                 self.settings, self._auto = chosen.settings, self._none
+                navigating = name in ("navigate", "learned-navigate")
+                if self.system.navigating or navigating:
+                    self.system.let_go()
+                self.system.navigating = navigating
+                if navigating:
+                    self.system.navigator.reset()
+                    state = self.system.true_plant.read(self.system.model, self.system.data)
+                    self.system._gone[:] = state[list(self.system.steering.places)]
             case {"type": "setting", "id": name, "value": value}:
                 setting = self._find(self.settings, name)
                 self.system.change_setting(self.controller, name, self._checked(setting, value))
             case {"type": "goal", "id": name, "value": value}:
                 goal = self._find(self.system.goals, name)
                 self.system.goal_values[name] = self._checked(goal, value)
+            case {"type": "steer", "right": right, "forward": forward} if self.system.steering:
+                if self.system.navigating:
+                    return
+                stick = np.array([self._checked(STICK, right), self._checked(STICK, forward)])
+                self.system.stick = stick / max(1.0, np.linalg.norm(stick))
+                self._stick_age = 0.0
             case {"type": "filter", "on": bool(on)} if self.system.has_filter:
                 self.system.set_filter(on, self.controller)
             case {"type": "sensor", "id": name, "value": value}:
@@ -437,6 +469,11 @@ class Session:
             "controllers": [asdict(c) for c in system.controllers],
             "sensors": [asdict(c) for c in system.sensors],
             "hasFilter": system.has_filter,
+            "steering": system.steering.kind if system.steering else None,
+            "presets": [asdict(p) for p in system.presets],
+            "presetsName": system.presets_name,
+            "canNavigate": system.navigator is not None,
+            "guesses": system.guesses,
             "params": [asdict(c) for c in system.params],
             "readings": [asdict(r) for r in system.readings],
             "tasks": [asdict(t) for t in system.tasks],
@@ -446,6 +483,20 @@ class Session:
             ],
             "speeds": self.SPEEDS,
         }  # fmt: skip
+
+    def training_frame(self, sample, mode):
+        """Use MuJoCo only for geometry and readings. The trainer already stepped physics."""
+        if "frame" in sample:
+            stats = {k: v for k, v in sample.items() if k not in ("pose", "inputs", "sent", "frame")}
+            stats["success"] = stats.pop("timeout")
+            return {**sample["frame"], "running": True, "mode": mode, "attempt": stats}
+        system = self.system
+        system.true_plant.write(system.model, system.data, sample["pose"])
+        self._auto = sample["inputs"]
+        system.data.time = sample["seconds"]
+        self._refresh()
+        stats = {k: v for k, v in sample.items() if k not in ("pose", "inputs", "sent")}
+        return {**self.frame(), "running": True, "mode": mode, "attempt": stats}
 
     def frame(self) -> dict:
         system, model, data = self.system, self.system.model, self.system.data
@@ -489,5 +540,7 @@ class Session:
             "centre": centre.round(4).tolist(),
             "grab": grab,
             "mode": system.mode(self.controller) if self.controller else "",
+            **({"navigation": system.navigator.frame(data.qpos[:2]),
+                "mode": system.navigator.status} if system.navigating else {}),
             "geoms": geoms,
         }

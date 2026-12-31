@@ -17,11 +17,12 @@ const STANDS: Record<string, [number, number, number]> = {
   'ball-and-plate': [3, 0.5, 0.9],
   'two-wheel-robot': [3, -4, 0],
   ballbot: [7, -2, 0],
+  sily: [-1, -4, 0],
 };
 const SPARE: [number, number, number] = [-3, -5, 0]; // for a system that has no place yet
 
 /** How far each system comes apart, as a share of the distance to its middle. */
-const SPREAD: Record<string, number> = {'two-wheel-robot': 1.1, ballbot: 0.75, 'ball-and-plate': 0.9};
+const SPREAD: Record<string, number> = {'two-wheel-robot': 1.1, ballbot: 0.75, sily: 0.9, 'ball-and-plate': 0.9};
 const SPREAD_ON_RAIL = 0.45;
 const FIXED = /^(rail|stop_|centre_mark)/; // the cart's rail stays where it is
 
@@ -66,6 +67,50 @@ export class Station {
   readonly apart = {amount: 0};
   readonly lamps = {amount: 0};
   readonly markers: THREE.Object3D[];
+  private course?: THREE.Group;
+  private showCourse() {
+    const nav = this.frame.navigation;
+    if (!nav) {
+      if (this.course) this.course.visible = false;
+      return;
+    }
+    if (!this.course) {
+      this.course = new THREE.Group();
+      this.group.add(this.course);
+      const target = new THREE.Mesh(new THREE.RingGeometry(.066, .1, 40),
+        new THREE.MeshBasicMaterial({color: 0x00b997, side: THREE.DoubleSide}));
+      this.course.add(target);
+      const post = new THREE.CylinderGeometry(nav.radius, nav.radius, .32, 24).rotateX(Math.PI / 2);
+      const orange = new THREE.MeshStandardMaterial({color: 0xe56828});
+      for (let i = 0; i < 12; i++) this.course.add(new THREE.Mesh(post, i === 0 ? orange : orange.clone()));
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(120 * 6), 3));
+      const rays = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({color: 0x00aaad, transparent: true, opacity: .4}));
+      rays.frustumCulled = false;
+      this.course.add(rays);
+    }
+    this.course.visible = true;
+    const children = this.course.children;
+    children[0].position.set(...nav.goal, .006);
+    for (let i = 0; i < 12; i++) {
+      children[i + 1].visible = i < nav.posts.length;
+      if (nav.posts[i]) {
+        const post = children[i + 1] as THREE.Mesh<THREE.CylinderGeometry, THREE.MeshStandardMaterial>;
+        post.position.set(...nav.posts[i], .16);
+        post.material.color.setHex(nav.triggered && i === nav.posts.length - 1 ? 0x913dcc : 0xe56828);
+      }
+    }
+    const rays = children[13] as THREE.LineSegments;
+    const height = this.scene.id === 'ballbot' ? .25 : .12;
+    const positions = rays.geometry.attributes.position;
+    nav.points.forEach(([x, y], i) => {
+      positions.setXYZ(2 * i, ...nav.origin, height);
+      positions.setXYZ(2 * i + 1, x, y, height);
+    });
+    positions.needsUpdate = true;
+    rays.geometry.setDrawRange(0, nav.points.length * 2);
+  }
+
   private arrows: Marker[];
   private pull: Marker;
   private middle = new THREE.Vector3();
@@ -105,7 +150,7 @@ export class Station {
         Reset: this.isFlat ? [0, -1, 0.2] : isFloor ? [0.4, -1, 0.3] : [0.3, -1, 0.55],
       },
       // On a rail there is room for the parts already.
-      height: () => (this.isFlat ? this.frame.height
+      height: () => this.frame.navigation ? Math.max(this.frame.height, 0.88) : (this.isFlat ? this.frame.height
         : THREE.MathUtils.lerp(this.frame.height, Math.max(this.frame.height, 1.35 * this.top), this.apart.amount)),
       wanted: () => {
         const wanted = new THREE.Vector3(...(scene.follow ? this.frame.centre : centre));
@@ -163,6 +208,7 @@ export class Station {
     const from = new THREE.Vector3();
     const along = new THREE.Vector3();
     this.place();
+    this.showCourse();
     this.particles.update(frame, look);
     scene.drives.forEach((drive, i) => {
       const value = frame.drives[drive.id] ?? 0;
@@ -186,6 +232,7 @@ export class Station {
   /** Nobody controls it any more: no arrows, no lit lamps. It stays as it was left. */
   rest() {
     this.markers.forEach(marker => (marker.visible = false));
+    if (this.course) this.course.visible = false;
     this.shine(0);
   }
 

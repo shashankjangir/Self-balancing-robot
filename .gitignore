@@ -26,5 +26,9 @@ Thumbs.db
 # Compiled C++ controller
 controller/build/
 
+# ESP32 firmware: what PlatformIO builds, and your boards' addresses and key
+firmware/.pio/
+firmware/include/boards.hpp
+
 # Local code graph
 graphify-out/

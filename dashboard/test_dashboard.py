@@ -229,7 +229,7 @@ def test_server_streams_in_real_time():
                 listed = (await next_message(ws, "systems"))["systems"]
                 first = {"id": "cart-pendulum", "name": "Cart pendulum", "ready": True}
                 assert first.items() <= {k: listed[0][k] for k in first}.items()
-                assert len(listed) == len(SYSTEMS) == 5
+                assert len(listed) == len(SYSTEMS) == 6
 
                 await ws.send(json.dumps({"type": "open", "system": "nope"}))
                 assert "not built" in (await next_message(ws, "error"))["message"]

@@ -1,6 +1,6 @@
 # Real machines: parts and CAD plan
 
-Planned on 29 December 2026. Nothing has been bought, modelled in CAD or built.
+Planned on 29 December 2026, with driving and other balls added on 30 December. Nothing has been bought, modelled in CAD or built.
 
 All five machines can be built from Indian shops for **roughly ₹70,000**. The two-wheel robot comes first, at about **₹8,500 including the charger**.
 
@@ -18,6 +18,7 @@ All five machines can be built from Indian shops for **roughly ₹70,000**. The 
 | Cart and double pendulum, on one shared rail | ₹14,500 |
 | Ball and plate | ₹13,500 |
 | Ballbot | ₹33,500 |
+| Radio link from the laptop to both robots | ₹700 |
 
 ## What the simulator says each machine needs
 
@@ -123,7 +124,77 @@ Both pendulums use the same cart, rail and motor. Only the rods are swapped.
 - The motor can draw 15 A when stalled, and the driver is rated for 13 A continuous. Limit the current in software and with a fuse.
 - The medicine ball may be too soft, or not round enough. **Buy it first and test it before the motors.** Bowling balls are the right size too, but cost ₹5,500 to ₹20,000.
 
-**CAD:** three motor brackets at exactly 45°, wheel hubs, three decks on posts, a low battery tray and a ring that catches the ball.
+**CAD:** three motor brackets that tilt for each size of ball (45° for the planned one), wheel hubs, three decks on posts, a low battery tray and a ring that catches the ball.
+
+### Riding on different balls
+
+The ballbot should balance on whichever ball it is put on, and drive on it.
+
+**The controller can already do it in the simulator.** LQR with its Kalman filter was designed for the planned ball and told nothing about the others. The body weighed 9 kg and the sensors had their usual noise. It stayed up and followed a stick at 0.5 m/s on all ten balls tried:
+
+| Ball | Size | Mass | Largest lean caught |
+| --- | --- | --- | --- |
+| Small football | 15 cm | 0.3 kg | 16° |
+| Handball | 19 cm | 0.45 kg | 16° |
+| Volleyball | 21 cm | 0.27 kg | 18° |
+| Football, size 5 | 22 cm | 0.43 kg | 18° |
+| Medicine ball | 22 cm | 2 kg | 14° |
+| The planned ball | 22 cm | 2.5 kg | 12° |
+| Basketball | 24 cm | 0.62 kg | 18° |
+| Medicine ball | 26 cm | 5 kg | 10° |
+| Playground ball | 30 cm | 0.9 kg | 18° |
+| Big ball | 40 cm | 1.2 kg | 18° |
+
+The simulator's balls are hard, perfectly round and never slip. Real ones are not, so this shows only that the control can cope.
+
+**The wheels are the real limit.** Each wheel has to point at the middle of the ball. With brackets fixed for a 22 cm ball:
+
+| Ball | Where the wheel should touch, from the top | How far it misses the middle with fixed brackets |
+| --- | --- | --- |
+| 19 cm | 51° | 16 mm |
+| 20 cm | 49° | 10 mm |
+| 22 cm | 45° | 0 mm |
+| 24 cm | 42° | 10 mm |
+| 26 cm | 39° | 19 mm |
+| 30 cm | 34° | 37 mm |
+
+- **CAD:** brackets that tilt, with a marked hole for each size from 19 to 26 cm. That covers handballs, volleyballs, footballs, basketballs and medicine balls. Change all three together.
+- Smaller and bigger balls would need other brackets or a deck at another height.
+- The ball must be **firm, round and dry**. A football has to carry the whole robot on one small spot, so pump it hard and test how far it sinks. A lighter body helps.
+- The catch ring needs to adjust as well, or be big enough for a 26 cm ball.
+
+**Starting:** hold the robot upright on the ball. Once it has been within 3° for a second, it brings the motors in gently and takes over. It switches them off past 30°, or when it is lifted off the ball.
+
+## Driving the robots
+
+The gamepad belongs to the laptop, so none has to be bought for the robots. The same sticks drive the simulated and the real robots.
+
+```
+gamepad --(Bluetooth or cable)--> laptop, dashboard page --> server.py
+        --(USB)--> ESP32 transmitter --(ESP-NOW)--> ESP32 in the robot
+                                     <--(ESP-NOW)-- lean, position, battery, faults
+```
+
+| Part | Price | Stock |
+| --- | --- | --- |
+| [ESP32 DevKitC](https://evelta.com/7semi-esp32-devkitc-esp32-wroom-wi-fi-bt-bluetooth-le-development-board/) as the transmitter, one for both robots | ₹582 + GST | 481 |
+
+**Working now, in the simulator:** the dashboard reads the gamepad, an on-screen stick or the keys W, A, S and D, and drives the ballbot and the two-wheel robot.
+
+**Written, but not tried on boards yet:** the transmitter, and the receiver for both robots, in `firmware/`. Its README has the test for two boards.
+
+**Still to write:** the switch on the dashboard between the simulated and the real robot, and the balance controller in the receiver.
+
+Rules for the link:
+
+1. **Balancing never depends on the radio.** It runs on the robot at 250 Hz. Only the wanted speeds are sent, about 50 times a second.
+2. **A lost signal stops the robot.** After 0.3 s without a message it slows down and balances on the spot. The simulator already does this after 0.5 s.
+3. Each message carries a counter and a check value, so that old or damaged ones are ignored.
+4. The robot listens only to its own transmitter, by its address.
+5. **Pause and motors off are different.** Pause makes it stand still. Motors off makes it fall, so it has its own button and works from any state.
+6. The emergency stop on the robot cuts the motors without any software.
+
+ESP-NOW needs no router and usually answers faster than Wi-Fi through one. It shares its frequencies with Wi-Fi and Bluetooth, so measure the delay and the lost messages in the room where the robots will drive.
 
 ## How the CAD will work
 
@@ -158,6 +229,8 @@ The robot teaches wiring and firmware cheaply. The ballbot comes last because it
 - [ ] Stock and price of the USB camera, medicine ball, 60-tooth pulley and 12 V supply. Robu.in blocks automated checks, so look there by hand.
 - [ ] A local source for the 40 mm steel ball, the plate and the cut metal parts.
 - [ ] Whether the 70 mm wheels grip well and fit the GB37 shaft without wobble.
+- [ ] How far a pumped football and basketball sink under the ballbot's weight, and whether the wheels grip them.
+- [ ] The delay and the lost messages of the ESP-NOW link, before a robot depends on it.
 - [ ] Ball and plate in the simulator with 1.4 N·m servos.
 - [ ] Both swing-ups in the simulator with the real motor and ±0.9 m of rail.
 - [ ] The ballbot's real weight once its parts are chosen. The simulator uses 9 kg.

@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from describe import Control, Controller, Drive, Reading
+from describe import Control, Controller, Drive, Preset, Reading, Steering
 from plant_view import SYSTEMS_FOLDER, PlantView
 
 sys.path.append(str(SYSTEMS_FOLDER / "ballbot"))
@@ -20,6 +20,8 @@ class View(PlantView):
     view = {"centre": (0, 0, 0.42), "width": 1.6, "height": 1.05}
     environment = "floor"
     follow = "body"
+    steering = Steering("floor", places=(0, 1), speeds=(4, 5), most=(0.5, 0.5), pick_up=(0.5, 0.5),
+                        leash=(0.4, 0.4))  # fmt: skip
     drives = [
         Drive("push_x", "Torque towards x", -3, 3, 0.05, 0, "N·m", body="body", axis=(1, 0, 0),
               negative="Drive left", positive="Drive right"),
@@ -34,7 +36,22 @@ class View(PlantView):
         Control("speed_x", "Speed x", -1.5, 1.5, 0.1, 0, "m/s"),
         Control("speed_y", "Speed y", -1.5, 1.5, 0.1, 0, "m/s"),
     ]
+    presets_name = "Ball"
+    presets = [
+        Preset(name, {"ball_radius": radius, "ball_mass": mass})
+        for name, radius, mass in (
+            ("The planned ball", DEFAULTS.ball_radius, DEFAULTS.ball_mass),
+            ("Football, size 5", 0.11, 0.43),
+            ("Basketball", 0.12, 0.62),
+            ("Volleyball", 0.105, 0.27),
+            ("Small football", 0.075, 0.3),
+            ("Playground ball", 0.15, 0.9),
+            ("Medicine ball, 5 kg", 0.13, 5.0),
+        )
+    ]
     params = [
+        Control("ball_radius", "Ball radius", 0.075, 0.15, 0.005, DEFAULTS.ball_radius, "m"),
+        Control("ball_mass", "Ball mass", 0.1, 8, 0.01, DEFAULTS.ball_mass, "kg"),
         Control("body_mass", "Body mass", 3, 20, 0.5, DEFAULTS.body_mass, "kg"),
         Control("com_height", "Centre of mass height", 0.2, 0.7, 0.01, DEFAULTS.com_height, "m"),
         Control("ball_friction", "Ball friction", 0, 0.2, 0.005, DEFAULTS.ball_friction, "N·m·s/rad"),
@@ -102,6 +119,18 @@ class View(PlantView):
         torque_x, torque_y = self.plant.torques(self.data)
         return {"lean_x": np.degrees(lean_x), "lean_y": np.degrees(lean_y), "x": x, "y": y,
                 "torque_x": torque_x, "torque_y": torque_y}  # fmt: skip
+
+    def set_param(self, name, value):
+        super().set_param(name, value)
+        if name == "ball_radius":
+            self.after_pose()
+
+    def apply(self, inputs):
+        """The controllers think of the planned ball. The wheels push on the surface of the real one,
+        so the same push turns a bigger ball with more torque."""
+        limits = self.plant.limits
+        size = self.true_plant.params.ball_radius / self.plant.params.ball_radius
+        self.true_plant.apply(self.data, np.clip(inputs, -limits, limits) * size)
 
     def goal(self, time, goals):
         state = np.zeros(8)

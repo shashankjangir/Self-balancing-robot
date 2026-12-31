@@ -49,3 +49,23 @@ class Task:
     id: str
     name: str
     note: str
+
+
+@dataclass(frozen=True)
+class Steering:
+    """How a stick drives a system: right and forward, each from -1 to 1, become two speeds."""
+
+    kind: str  # "vehicle": the stick turns it and drives it. "floor": it rolls any way at once
+    places: tuple[int, int]  # numbers in the state of what right and forward change
+    speeds: tuple[int, int]  # and of how fast those change
+    most: tuple[float, float]  # speeds with the stick pushed all the way, in the units of the state
+    pick_up: tuple[float, float]  # the most those speeds change in a second
+    leash: tuple[float, float]  # how far the goal may run ahead of the system
+
+
+@dataclass(frozen=True)
+class Preset:
+    """Physical settings that belong together, such as one kind of ball."""
+
+    name: str
+    values: dict[str, float]  # by the id of the setting

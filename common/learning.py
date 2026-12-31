@@ -134,7 +134,7 @@ class Trainer:
         self.var = (self.var * self.count + var * count + change**2 * self.count * count / total) / total
         self.mean, self.count = self.mean + change * count / total, total
 
-    def round(self):
+    def round(self, observe=None):
         """Practise, then improve the policy. Returns the average reward, from 0 to 1."""
         self._learn_scales(look(self.plant, self.practice.state))
         seen, actions, rewards, values, ends, chances = [], [], [], [], [], []
@@ -145,6 +145,11 @@ class Trainer:
             middle, value = self.actor(x), self.critic(x)[:, 0]
             action = middle + np.exp(self.spread) * self.rng.standard_normal(middle.shape)
             reward, failed, late, ended = self.practice.step(action)
+            if observe is not None:
+                # ended still holds the terminal pose, before Practice resets the copy.
+                inputs = np.clip(action[0], -1, 1) * self.plant.limits
+                if not observe(ended[:, 0], inputs, bool(failed[0]), bool(late[0])):
+                    return None  # discard an interrupted, incomplete rollout
             if late.any():  # it could have gone on, so count what was still to come
                 reward = reward + GAMMA * late * self.critic(self._see(ended))[:, 0]
             seen.append(x)
@@ -284,7 +289,7 @@ def saved_score(plant, path):
         return -1.0
 
 
-def train(plant, task, path, minutes, report=print, stopped=lambda: False, seed=0):
+def train(plant, task, path, minutes, report=print, stopped=lambda: False, seed=0, observe=None, preview=None):
     """Practise from nothing for a time limit, saving the best policy. Can be stopped at any moment.
 
     A policy that is already saved is only replaced by one that does better in the same test.
@@ -297,7 +302,12 @@ def train(plant, task, path, minutes, report=print, stopped=lambda: False, seed=
     first = True
     recent = []
     while True:
-        recent.append(trainer.round())
+        score = trainer.round(observe)
+        if score is None:
+            return
+        recent.append(score)
+        if preview is not None:
+            preview(trainer.actor.weights, trainer.mean, trainer.var)
         now = time.perf_counter()
         done = now - began >= minutes * 60 or stopped()
         if now - tested > 10 or done or first:

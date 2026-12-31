@@ -7,23 +7,27 @@ import {Tab, TabList} from '@astryxdesign/core/TabList';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 import {type ReactNode, useState} from 'react';
+import {Course} from './Course';
 import {ControlSlider} from './ControlSlider';
 import {Drives} from './Drives';
-import type {Control, Policies, Scene, Simulation, State} from './simulation';
+import type {Control, Policies, Preset, Scene, Simulation, State} from './simulation';
+import {SteerPanel} from './SteerPanel';
+import {watching} from './simulation';
 import {TrainingPanel} from './TrainingPanel';
 
 const defaults = (controls: Control[]) =>
   Object.fromEntries(controls.map(c => [c.id, c.default]));
 
-function Group({title, note, sim, kind, controls, isDisabled}: {
+function Group({title, note, sim, kind, controls, isDisabled, presets = [], presetsName = ''}: {
   title: string; note: string; sim: Simulation; kind: 'start' | 'param' | 'setting' | 'sensor' | 'goal';
-  controls: Control[]; isDisabled: boolean;
+  controls: Control[]; isDisabled: boolean; presets?: Preset[]; presetsName?: string;
 }) {
   const [values, setValues] = useState(() => defaults(controls));
   const set = (id: string, value: number) => {
     setValues(old => ({...old, [id]: value}));
     sim.send({type: kind, id, value});
   };
+  const preset = presets.find(p => Object.entries(p.values).every(([id, value]) => values[id] === value));
   const isDefault = controls.every(c => values[c.id] === c.default);
   return (
     <VStack gap={3}>
@@ -39,6 +43,16 @@ function Group({title, note, sim, kind, controls, isDisabled}: {
         />
       </HStack>
       <Text type="supporting">{note}</Text>
+      {presets.length > 0 && (
+        <RadioList
+          label={presetsName} value={preset?.name ?? ''} isDisabled={isDisabled}
+          onChange={name => {
+            const next = presets.find(p => p.name === name);
+            Object.entries(next?.values ?? {}).forEach(([id, value]) => set(id, value));
+          }}>
+          {presets.map(p => <RadioListItem key={p.name} value={p.name} label={p.name} />)}
+        </RadioList>
+      )}
       {controls.map(control => (
         <ControlSlider
           key={control.id}
@@ -115,14 +129,34 @@ export function Controls({sim, scene, state, isDisabled}: {
     setChosen(id);
     sim.send({type: 'controller', id: id === BY_HAND ? null : id});
   };
+  const navigating = chosen === 'navigate' || chosen === 'learned-navigate';
+  const disconnected = isDisabled;
+  isDisabled ||= watching(state);
   const common = {sim, scene, isDisabled};
 
   const tabs: {id: string; name: string; content: ReactNode}[] = [
     {
       id: 'control', name: 'Control', content: (
         <>
+          {scene.steering && scene.canNavigate && (
+            <Course sim={sim} isDisabled={isDisabled} active={navigating} trained={Boolean(state.policies.navigate)} vehicle={scene.steering === 'vehicle'}
+              start={() => {
+                choose(state.policies.navigate ? 'learned-navigate' : 'navigate');
+                sim.send({type: 'reset'});
+                sim.send({type: 'run', running: true});
+              }} />
+          )}
+          {scene.steering && !navigating && (
+            <SteerPanel
+              {...common} isReady={chosen !== BY_HAND && state.running}
+              onReady={() => {
+                if (chosen === BY_HAND) choose('lqr');
+                sim.send({type: 'run', running: true});
+              }}
+            />
+          )}
           <ControllerPanel {...common} policies={state.policies} chosen={chosen} onChoose={choose} />
-          {scene.goals.length > 0 && (
+          {!navigating && scene.goals.length > 0 && (
             <Group
               title="Aim for" note="Where the controllers try to bring the system." kind="goal"
               sim={sim} controls={scene.goals} isDisabled={isDisabled}
@@ -150,6 +184,7 @@ export function Controls({sim, scene, state, isDisabled}: {
             title="Physical settings" kind="param"
             note="These change the simulation straight away. The controllers are not told."
             sim={sim} controls={scene.params} isDisabled={isDisabled}
+            presets={scene.presets} presetsName={scene.presetsName}
           />
         </>
       ),
@@ -159,7 +194,7 @@ export function Controls({sim, scene, state, isDisabled}: {
     tabs.push({
       id: 'training', name: 'Training', content: (
         <TrainingPanel
-          {...common} state={state}
+          {...common} isDisabled={disconnected} state={state}
           onWatch={task => {
             choose(LEARNED + task);
             sim.send({type: 'reset'});

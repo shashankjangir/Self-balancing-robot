@@ -5,13 +5,14 @@ import sys
 from dataclasses import replace
 
 import numpy as np
-from describe import Control, Controller, Drive, Reading
+from describe import Control, Controller, Drive, Reading, Steering
 from plant_view import SYSTEMS_FOLDER, PlantView
 
 sys.path.append(str(SYSTEMS_FOLDER / "two_wheel_robot"))
+from control import Mpc  # noqa: E402
 from cpp_controller import CppController  # noqa: E402
 from planning import Follow  # noqa: E402
-from two_wheel_robot import RADIUS, Gains, Params, Pid, TwoWheelRobot, planned_move  # noqa: E402
+from two_wheel_robot import Gains, Params, Pid, TwoWheelRobot, planned_move  # noqa: E402
 
 
 class View(PlantView):
@@ -24,6 +25,9 @@ class View(PlantView):
     pose_joints = ("body",)
     grab_strength = 20.0
     turns = True
+    # Turning left is positive in the state, and right on the stick.
+    steering = Steering("vehicle", places=(2, 0), speeds=(5, 3), most=(-1.2, 0.2), pick_up=(4.0, 0.25),
+                        leash=(0.6, 0.2))  # fmt: skip
 
     drives = [
         Drive("forward", "Drive", -7.4, 7.4, 0.1, 0, "V", body="body", axis=(1, 0, 0),
@@ -123,8 +127,11 @@ class View(PlantView):
             measured[2:4] = self._imu  # the last sample, over and over
         self._imu = measured[2:4].copy()
         controller.imu_works = not self.noise["imu_off"]
+        goal = self.aim()
+        if type(controller.law) is Mpc:
+            goal[3:] = 0  # it plans for a goal that stands still, and overshoots when told of a speed
         planned = isinstance(controller.law, Follow)
-        return controller.act(measured, None if planned else self.goal(self.data.time, self.goal_values))
+        return controller.act(measured, None if planned else goal)
 
     _imu = np.zeros(2)
 
@@ -148,4 +155,4 @@ class View(PlantView):
         state[1] = np.clip(state[1], -np.pi / 2, np.pi / 2)
         state[3:] = 0
         self.true_plant.write(self.model, self.data, state)
-        self.data.qpos[:3] = *place, RADIUS
+        self.data.qpos[:3] = *place, self.true_plant.params.radius
